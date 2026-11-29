@@ -225,7 +225,7 @@ def main():
         )
         train_matrix.append(rec)
 
-    out_dir = Path('docs/UCAN_exp1/diagnostics/throughput_4090_v2')
+    out_dir = Path('docs/UCAN_exp2/diagnostics/throughput_4090_v2')
     out_dir.mkdir(parents=True, exist_ok=True)
     out_name = 'hlr_v2_summary.json' if args.v2 else 'hlr_summary.json'
     summary = {

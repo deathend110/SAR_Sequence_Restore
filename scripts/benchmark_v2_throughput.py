@@ -237,7 +237,7 @@ def main():
     eval_res = benchmark_eval_bf16_and_batch()
     train_res = benchmark_train_matrix(base_opt)
 
-    out_dir = Path('docs/UCAN_exp1/diagnostics/throughput_4090_v2')
+    out_dir = Path('docs/UCAN_exp2/diagnostics/throughput_4090_v2')
     out_dir.mkdir(parents=True, exist_ok=True)
     summary = {
         'device_name': torch.cuda.get_device_name(0),

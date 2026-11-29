@@ -151,6 +151,12 @@ venv.bak/
 # mypy
 .mypy_cache/
 
-# UCAN_exp1 实验报告指标表与结果图纳入版本控制
-!docs/UCAN_exp1/**/*.csv
-!docs/UCAN_exp1/**/*.png
+# 实验运行产物、评估结果、诊断数据、图表、日志与划分列表（仅保留本地，不纳入 Git 版本控制）
+docs/UCAN_exp*/diagnostics/
+docs/UCAN_exp*/figures/
+docs/UCAN_exp*/results/
+docs/UCAN_exp*/splits/
+docs/UCAN_exp*/tables/
+docs/diagnostics/
+docs/splits/**/*.txt
+logs/
