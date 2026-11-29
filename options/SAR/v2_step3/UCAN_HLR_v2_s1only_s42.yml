@@ -4,7 +4,7 @@
 name: ucan_seq_HLR_v2_s1only_s42
 model_type: UCANSequenceModel
 scale: 1
-num_gpu: 2
+num_gpu: 1
 manual_seed: 42
 
 datasets:
@@ -20,7 +20,7 @@ datasets:
     grid_w: 4
     use_shuffle: true
     num_worker_per_gpu: 4
-    batch_size_per_gpu: 2
+    batch_size_per_gpu: 4
     dataset_enlarge_ratio: 1
     prefetch_mode: null
   val:
