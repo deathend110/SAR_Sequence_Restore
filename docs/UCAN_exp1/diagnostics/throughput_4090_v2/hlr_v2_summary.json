@@ -1,0 +1,54 @@
+{
+  "device_name": "NVIDIA GeForce RTX 4090",
+  "param_counts": {
+    "backbone": 683817,
+    "stage1_hlr": 499070,
+    "stage2_hlr": 1245233,
+    "total": 2428120
+  },
+  "eval_512x512_fp32_efbs1": {
+    "precision": "fp32",
+    "eval_frame_batch_size": 1,
+    "seq_ms_mean": 3672.5896826634803,
+    "peak_allocated_gib": 9.703321933746338,
+    "peak_reserved_gib": 10.296875
+  },
+  "train_matrix": [
+    {
+      "height": 128,
+      "precision": "bf16",
+      "batch_size_per_gpu": 2,
+      "chunk": 2,
+      "status": "ok",
+      "sec_per_iter": 7.372216577874497,
+      "seqs_per_sec_1gpu": 0.2712888286546548,
+      "seqs_per_sec_2gpu_est": 0.5425776573093096,
+      "peak_allocated_gib": 13.798083305358887,
+      "peak_reserved_gib": 16.6015625
+    },
+    {
+      "height": 128,
+      "precision": "bf16",
+      "batch_size_per_gpu": 3,
+      "chunk": 2,
+      "status": "ok",
+      "sec_per_iter": 11.100287223933265,
+      "seqs_per_sec_1gpu": 0.2702632769296021,
+      "seqs_per_sec_2gpu_est": 0.5405265538592042,
+      "peak_allocated_gib": 15.107827186584473,
+      "peak_reserved_gib": 18.126953125
+    },
+    {
+      "height": 128,
+      "precision": "bf16",
+      "batch_size_per_gpu": 4,
+      "chunk": 2,
+      "status": "ok",
+      "sec_per_iter": 14.636872933944687,
+      "seqs_per_sec_1gpu": 0.2732824161316256,
+      "seqs_per_sec_2gpu_est": 0.5465648322632513,
+      "peak_allocated_gib": 16.4140043258667,
+      "peak_reserved_gib": 19.091796875
+    }
+  ]
+}

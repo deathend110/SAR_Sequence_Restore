@@ -443,12 +443,14 @@ class Stage1CalibrationModule(nn.Module):
         num_frames: int = 9,
         grid_w: int = 4,
         num_freq_bands: int = 8,
+        kaiming_conv_init: bool = False,
     ):
         super().__init__()
         self.in_ch = in_ch
         self.token_dim = token_dim
         self.grid_w = grid_w
         self.num_frames = num_frames
+        self.kaiming_conv_init = bool(kaiming_conv_init)
 
         self.tokenizer = RSDTokenizer(in_ch=in_ch, token_dim=token_dim, grid_w=grid_w, num_freq_bands=4)
         self.frame_embed = nn.Embedding(num_frames, token_dim)
@@ -473,7 +475,14 @@ class Stage1CalibrationModule(nn.Module):
 
     def _init_non_zero_weights(self):
         for m in self.modules():
-            if isinstance(m, (nn.Linear, nn.Conv2d)):
+            if isinstance(m, nn.Conv2d):
+                if self.kaiming_conv_init:
+                    nn.init.kaiming_normal_(m.weight, mode='fan_in', nonlinearity='relu')
+                else:
+                    trunc_normal_(m.weight, std=0.02)
+                if m.bias is not None:
+                    nn.init.zeros_(m.bias)
+            elif isinstance(m, nn.Linear):
                 trunc_normal_(m.weight, std=0.02)
                 if m.bias is not None:
                     nn.init.zeros_(m.bias)
@@ -673,6 +682,10 @@ class Stage2HLRetrievalModule(nn.Module):
         max_patch_cols: int = 64,
         ffn_ratio: float = 2.0,
         alpha_h_init_logit: float = -2.0,
+        use_upsample_norm: bool = False,
+        exit_bias: bool = True,
+        kaiming_conv_init: bool = False,
+        gate_after_exit: bool = False,
     ):
         super().__init__()
         self.in_ch = in_ch
@@ -681,6 +694,10 @@ class Stage2HLRetrievalModule(nn.Module):
         self.num_protos = num_protos
         self.num_frames = num_frames
         self.max_patch_cols = max_patch_cols
+        self.use_upsample_norm = bool(use_upsample_norm)
+        self.exit_bias = bool(exit_bias)
+        self.kaiming_conv_init = bool(kaiming_conv_init)
+        self.gate_after_exit = bool(gate_after_exit)
 
         # 1. 8x8 固定物理分块高频差分编码器: [u4, u4 - up(avg_pool_8(u4))] (96 -> 128)
         self.patch_stem = nn.Sequential(
@@ -710,13 +727,21 @@ class Stage2HLRetrievalModule(nn.Module):
         ])
         self.retrieved_norm = nn.LayerNorm(embed_dim)
 
-        # 4. 三级逐倍上采样还原全分辨率 (128 -> 96 -> 64 -> 48)
+        # 4. 三级逐倍上采样还原全分辨率 (128 -> 96 -> 64 -> 48)，可选 GroupNorm + 残差 DWConv 防止方差塌缩
         self.up1_conv = nn.Conv2d(embed_dim, 96, kernel_size=3, stride=1, padding=1, bias=True)
         self.up1_dw = nn.Conv2d(96, 96, kernel_size=3, stride=1, padding=1, groups=96, bias=True)
         self.up2_conv = nn.Conv2d(96, 64, kernel_size=3, stride=1, padding=1, bias=True)
         self.up2_dw = nn.Conv2d(64, 64, kernel_size=3, stride=1, padding=1, groups=64, bias=True)
         self.up3_conv = nn.Conv2d(64, in_ch, kernel_size=3, stride=1, padding=1, bias=True)
         self.up3_dw = nn.Conv2d(in_ch, in_ch, kernel_size=3, stride=1, padding=1, groups=in_ch, bias=True)
+        if self.use_upsample_norm:
+            self.up1_norm = nn.GroupNorm(8, 96)
+            self.up2_norm = nn.GroupNorm(8, 64)
+            self.up3_norm = nn.GroupNorm(8 if in_ch % 8 == 0 else 1, in_ch)
+        else:
+            self.up1_norm = None
+            self.up2_norm = None
+            self.up3_norm = None
         self.up_act = nn.GELU()
 
         # 5. 逐像素质量非对称阀门与内容门控 + zero-init Conv1x1 出口
@@ -726,7 +751,7 @@ class Stage2HLRetrievalModule(nn.Module):
             nn.Conv2d(in_ch, in_ch, kernel_size=1, bias=True),
         )
         self.alpha_h_logit = nn.Parameter(torch.tensor(float(alpha_h_init_logit)))
-        self.exit_proj = nn.Conv2d(in_ch, in_ch, kernel_size=1, bias=True)
+        self.exit_proj = nn.Conv2d(in_ch, in_ch, kernel_size=1, bias=self.exit_bias)
 
         self._init_non_zero_weights()
         self.reset_zero_init_branches()
@@ -734,20 +759,28 @@ class Stage2HLRetrievalModule(nn.Module):
     def _init_non_zero_weights(self):
         trunc_normal_(self.proto_q, std=0.02)
         for m in self.modules():
-            if isinstance(m, (nn.Linear, nn.Conv2d)):
+            if isinstance(m, nn.Conv2d):
+                if self.kaiming_conv_init:
+                    nn.init.kaiming_normal_(m.weight, mode='fan_in', nonlinearity='relu')
+                else:
+                    trunc_normal_(m.weight, std=0.02)
+                if m.bias is not None:
+                    nn.init.zeros_(m.bias)
+            elif isinstance(m, nn.Linear):
                 trunc_normal_(m.weight, std=0.02)
                 if m.bias is not None:
                     nn.init.zeros_(m.bias)
             elif isinstance(m, nn.Embedding):
                 trunc_normal_(m.weight, std=0.02)
-            elif isinstance(m, nn.LayerNorm):
+            elif isinstance(m, (nn.LayerNorm, nn.GroupNorm)):
                 nn.init.ones_(m.weight)
                 nn.init.zeros_(m.bias)
 
     def reset_zero_init_branches(self):
         """确保第二阶段检索残差出口严格从恒等映射起点开始。"""
         nn.init.zeros_(self.exit_proj.weight)
-        nn.init.zeros_(self.exit_proj.bias)
+        if self.exit_proj.bias is not None:
+            nn.init.zeros_(self.exit_proj.bias)
 
     def _select_h_anchors(
         self,
@@ -796,17 +829,24 @@ class Stage2HLRetrievalModule(nn.Module):
 
     def _upsample_retrieved(self, tokens_grid: torch.Tensor, target_hw: tuple[int, int]) -> torch.Tensor:
         """tokens_grid: [B*T, D, Hp, Wp] -> [B*T, 48, H, W]。"""
-        x = F.interpolate(tokens_grid, scale_factor=2.0, mode='bilinear', align_corners=False)
-        x = self.up_act(self.up1_conv(x))
-        x = self.up_act(self.up1_dw(x))
-
-        x = F.interpolate(x, scale_factor=2.0, mode='bilinear', align_corners=False)
-        x = self.up_act(self.up2_conv(x))
-        x = self.up_act(self.up2_dw(x))
-
-        x = F.interpolate(x, size=target_hw, mode='bilinear', align_corners=False)
-        x = self.up_act(self.up3_conv(x))
-        x = self.up_act(self.up3_dw(x))
+        stages = (
+            (self.up1_conv, self.up1_norm, self.up1_dw, 2.0, None),
+            (self.up2_conv, self.up2_norm, self.up2_dw, 2.0, None),
+            (self.up3_conv, self.up3_norm, self.up3_dw, None, target_hw),
+        )
+        x = tokens_grid
+        for conv, norm, dw, scale_factor, out_size in stages:
+            if out_size is not None:
+                x = F.interpolate(x, size=out_size, mode='bilinear', align_corners=False)
+            else:
+                x = F.interpolate(x, scale_factor=scale_factor, mode='bilinear', align_corners=False)
+            x = conv(x)
+            if self.use_upsample_norm and norm is not None:
+                x = self.up_act(norm(x))
+                x = x + self.up_act(dw(x))
+            else:
+                x = self.up_act(x)
+                x = self.up_act(dw(x))
         return x
 
     def forward(
@@ -913,7 +953,10 @@ class Stage2HLRetrievalModule(nn.Module):
         valve = alpha_h * q_pix_flat + (1.0 - q_pix_flat)
         full_gate = content_g * valve
 
-        delta_raw = self.exit_proj(up_feat * full_gate)
+        if self.gate_after_exit:
+            delta_raw = self.exit_proj(up_feat) * full_gate
+        else:
+            delta_raw = self.exit_proj(up_feat * full_gate)
         batch_mask = has_any_h.view(bsz, 1, 1, 1, 1).to(dtype=u4.dtype)
         delta_u4 = delta_raw.reshape(bsz, t_count, ch, height, width) * batch_mask
         u4_out = u4 + delta_u4

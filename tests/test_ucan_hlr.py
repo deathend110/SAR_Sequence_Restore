@@ -284,3 +284,120 @@ def test_hlr_chunk2_ddp_static_graph_freeze_bf16_bs2(tmp_path):
     """验证 UCAN-HLR 在 chunk=2 + DDP static_graph + freeze_backbone + BF16 + bs=2 下训练完全正常。"""
     rendezvous = (tmp_path / 'hlr_ddp').as_uri()
     mp.spawn(_hlr_ddp_worker, args=(rendezvous, str(tmp_path)), nprocs=2, join=True)
+
+
+def _v2_hlr_opt() -> dict:
+    return {
+        'enabled': True,
+        'stage1_enabled': True,
+        'stage2_enabled': True,
+        'stage1_opt': {'kaiming_conv_init': True},
+        'stage2_opt': {
+            'kaiming_conv_init': True,
+            'use_upsample_norm': True,
+            'exit_bias': False,
+            'gate_after_exit': True,
+        },
+    }
+
+
+def test_hlr_v1_backward_compatibility():
+    """验证 v1 默认构造保持无 GroupNorm、有 exit_proj.bias 且 gate_after_exit=False，不破坏历史权重加载。"""
+    from basicsr.archs.hl_retrieval_token import Stage1CalibrationModule, Stage2HLRetrievalModule
+
+    s1 = Stage1CalibrationModule()
+    s2 = Stage2HLRetrievalModule()
+    assert s1.kaiming_conv_init is False
+    assert s2.up1_norm is None
+    assert s2.up2_norm is None
+    assert s2.up3_norm is None
+    assert s2.exit_proj.bias is not None
+    assert s2.gate_after_exit is False
+
+
+def test_hlr_v2_params_identity_and_upsample_rms():
+    """验证 v2 保持参数预算 [2M, 3M] 与 A_init 恒等冷启，且彻底修复 Stage2 上采样 2000x 方差塌缩。"""
+    torch.manual_seed(42)
+    net_base = build_network({
+        'type': 'UCANSequence',
+        'backbone_opt': _backbone_opt(),
+        'token_opt': None,
+        'hlr_opt': None,
+        'eval_frame_batch_size': 0,
+    })
+    net_v2 = build_network({
+        'type': 'UCANSequence',
+        'backbone_opt': _backbone_opt(),
+        'token_opt': None,
+        'hlr_opt': _v2_hlr_opt(),
+        'eval_frame_batch_size': 0,
+    })
+    total_params = sum(p.numel() for p in net_v2.parameters())
+    assert 2_000_000 <= total_params <= 3_000_000, f'Unexpected v2 total params: {total_params}'
+
+    net_v2.backbone.load_state_dict(net_base.backbone.state_dict(), strict=True)
+    net_base.eval()
+    net_v2.eval()
+
+    # 1. 验证上采样出口激活 RMS >= 0.2（不再塌缩至 ~5.9e-4）
+    with torch.no_grad():
+        up_feat = net_v2.stage2_hlr._upsample_retrieved(torch.randn(9, 128, 8, 16), (64, 128))
+        up_rms = float(up_feat.pow(2).mean().sqrt())
+        assert up_rms >= 0.2, f'Stage2 upsampler variance still collapsed: rms={up_rms}'
+
+        # 2. 验证零初始化恒等起点
+        batch = _make_dummy_batch(batch_size=1, height=32, width=128)
+        out_base = net_base(batch['lq_seq'], frame_ids=batch['frame_ids'], token_quality=batch['token_quality'])
+        out_v2 = net_v2(batch['lq_seq'], frame_ids=batch['frame_ids'], token_quality=batch['token_quality'])
+        assert torch.allclose(out_v2, out_base, atol=1e-5)
+
+
+def test_hlr_v2_four_step_grad_mse_and_content_variation(tmp_path):
+    """验证 v2 + mse_loss_weight=2.0 在 4 步内全参数梯度贯通，且对不同输入内容产生差异化检索增量。"""
+    torch.manual_seed(42)
+    opt = _train_four_steps_opt(
+        tmp_path,
+        backbone_lr=1e-4,
+        grad_clip_norm=1.0,
+        mse_loss_weight=2.0,
+        l_region_weight=1.6,
+        f4_frame_weight=1.3,
+        overlap_consistency_weight=0.1,
+        grad_loss_weight=0.02,
+        ssim_loss_weight=0.01,
+    )
+    opt['network_g']['hlr_opt'] = _v2_hlr_opt()
+    model = build_model(opt)
+
+    init_snap = {
+        k: v.detach().clone()
+        for k, v in model.net_g.named_parameters()
+        if k in ('stage2_hlr.proto_q', 'stage2_hlr.up1_conv.weight', 'stage2_hlr.up3_conv.weight', 'stage2_hlr.exit_proj.weight')
+    }
+
+    batch_a = _make_dummy_batch(batch_size=1, height=32, width=64, seed=7)
+    batch_b = _make_dummy_batch(batch_size=1, height=32, width=64, seed=99)
+
+    for step in range(1, 5):
+        model.update_learning_rate(step)
+        model.feed_data(batch_a)
+        model.optimize_parameters(step)
+    assert 'l_mse' in model.log_dict and torch.isfinite(torch.tensor(model.log_dict['l_mse']))
+
+    dead = []
+    for name, param in model.net_g.named_parameters():
+        if not param.requires_grad:
+            continue
+        if param.grad is None or not torch.isfinite(param.grad).all() or float(param.grad.abs().max()) == 0.0:
+            dead.append(name)
+    assert dead == [], f'Dead params at step 4 in UCAN-HLR v2: {dead}'
+
+    for k, v0 in init_snap.items():
+        v1 = dict(model.net_g.named_parameters())[k].detach()
+        assert float((v1 - v0).abs().max()) > 1e-6, f'{k} failed to update meaningfully'
+
+    net = model.net_g.eval()
+    with torch.no_grad():
+        _, tele_a = net(batch_a['lq_seq'], frame_ids=batch_a['frame_ids'], token_quality=batch_a['token_quality'], return_telemetry=True)
+        _, tele_b = net(batch_b['lq_seq'], frame_ids=batch_b['frame_ids'], token_quality=batch_b['token_quality'], return_telemetry=True)
+    assert abs(tele_a['stage2_delta_rms'] - tele_b['stage2_delta_rms']) > 1e-6

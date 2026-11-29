@@ -88,6 +88,7 @@ class UCANSequenceModel(SequenceDistributedValidationMixin, SRModel):
 
         self.freeze_backbone_iters = int(train_opt.get('freeze_backbone_iters', 0))
         self.grad_clip_norm = float(train_opt.get('grad_clip_norm', 0.0))
+        self.mse_loss_weight = float(train_opt.get('mse_loss_weight', 0.0))
         self.l_region_weight = float(train_opt.get('l_region_weight', 1.0))
         self.f4_frame_weight = float(train_opt.get('f4_frame_weight', 1.0))
         self.overlap_consistency_weight = float(train_opt.get('overlap_consistency_weight', 0.0))
@@ -105,6 +106,7 @@ class UCANSequenceModel(SequenceDistributedValidationMixin, SRModel):
             logger.info(f'Freeze backbone updates for first {self.freeze_backbone_iters} iters (DDP static_graph safe).')
         if any(
             (
+                self.mse_loss_weight > 0.0,
                 self.l_region_weight != 1.0,
                 self.f4_frame_weight != 1.0,
                 self.overlap_consistency_weight > 0.0,
@@ -114,9 +116,9 @@ class UCANSequenceModel(SequenceDistributedValidationMixin, SRModel):
         ):
             logger.info(
                 'Composite loss enabled: '
-                f'l_region_weight={self.l_region_weight}, f4_frame_weight={self.f4_frame_weight}, '
-                f'overlap_w={self.overlap_consistency_weight}, grad_w={self.grad_loss_weight}, '
-                f'ssim_w={self.ssim_loss_weight}'
+                f'mse_w={self.mse_loss_weight}, l_region_weight={self.l_region_weight}, '
+                f'f4_frame_weight={self.f4_frame_weight}, overlap_w={self.overlap_consistency_weight}, '
+                f'grad_w={self.grad_loss_weight}, ssim_w={self.ssim_loss_weight}'
             )
 
         if train_opt.get('pixel_opt'):
@@ -296,6 +298,16 @@ class UCANSequenceModel(SequenceDistributedValidationMixin, SRModel):
             l_pix = self.cri_pix(pred_flat, gt_flat, weight=weight_flat)
             l_total = l_total + l_pix
             loss_dict['l_pix'] = l_pix
+
+        if self.mse_loss_weight > 0.0:
+            sq_err = (pred_flat - gt_flat).pow(2)
+            if weight_flat is not None:
+                l_mse_raw = (sq_err * weight_flat).sum() / weight_flat.sum().clamp_min(1e-12)
+            else:
+                l_mse_raw = sq_err.mean()
+            l_mse = self.mse_loss_weight * l_mse_raw
+            l_total = l_total + l_mse
+            loss_dict['l_mse'] = l_mse
 
         if self.overlap_consistency_weight > 0.0 and t_count > 1:
             pred_ordered = self.output

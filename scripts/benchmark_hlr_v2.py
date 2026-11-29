@@ -1,5 +1,6 @@
 """单卡 24GB RTX 4090 上 UCAN-HLR 训练与全幅推理显存/吞吐探针脚本。"""
 
+import argparse
 import gc
 import json
 import time
@@ -34,9 +35,43 @@ def _backbone_opt() -> dict:
     }
 
 
-def _make_hlr_train_opt(chunk: int) -> dict:
+def _v2_hlr_opt() -> dict:
     return {
-        'name': 'probe_hlr',
+        'enabled': True,
+        'stage1_enabled': True,
+        'stage2_enabled': True,
+        'stage1_opt': {'kaiming_conv_init': True},
+        'stage2_opt': {
+            'kaiming_conv_init': True,
+            'use_upsample_norm': True,
+            'exit_bias': False,
+            'gate_after_exit': True,
+        },
+    }
+
+
+def _make_hlr_train_opt(chunk: int, v2: bool = False) -> dict:
+    train_cfg = {
+        'total_iter': 10,
+        'warmup_iter': -1,
+        'ema_decay': 0.9985,
+        'ema_warmup': True,
+        'amp_dtype': 'bf16',
+        'freeze_backbone_iters': 1,
+        'backbone_lr': 1.0e-5 if v2 else 1.5e-5,
+        'grad_clip_norm': 1.0,
+        'mse_loss_weight': 2.0 if v2 else 0.0,
+        'l_region_weight': 1.6 if v2 else 3.0,
+        'f4_frame_weight': 1.3 if v2 else 1.5,
+        'overlap_consistency_weight': 0.1 if v2 else 0.2,
+        'grad_loss_weight': 0.02 if v2 else 0.1,
+        'ssim_loss_weight': 0.01 if v2 else 0.05,
+        'optim_g': {'type': 'Adam', 'lr': 1.5e-4, 'weight_decay': 0, 'betas': [0.9, 0.99]},
+        'scheduler': {'type': 'MultiStepLR', 'milestones': [8], 'gamma': 0.5},
+        'pixel_opt': {'type': 'CharbonnierLoss', 'loss_weight': 1.0, 'reduction': 'mean', 'eps': 1e-9},
+    }
+    return {
+        'name': 'probe_hlr_v2' if v2 else 'probe_hlr',
         'model_type': 'UCANSequenceModel',
         'scale': 1,
         'num_gpu': 1,
@@ -49,7 +84,7 @@ def _make_hlr_train_opt(chunk: int) -> dict:
             'type': 'UCANSequence',
             'backbone_opt': _backbone_opt(),
             'token_opt': None,
-            'hlr_opt': {'enabled': True},
+            'hlr_opt': _v2_hlr_opt() if v2 else {'enabled': True},
             'train_frame_chunk_size': chunk,
             'eval_frame_batch_size': 1,
         },
@@ -59,36 +94,23 @@ def _make_hlr_train_opt(chunk: int) -> dict:
             'param_key_g': 'params',
             'resume_state': None,
         },
-        'train': {
-            'total_iter': 10,
-            'warmup_iter': -1,
-            'ema_decay': 0.9985,
-            'ema_warmup': True,
-            'amp_dtype': 'bf16',
-            'freeze_backbone_iters': 1,
-            'backbone_lr': 1.5e-5,
-            'grad_clip_norm': 1.0,
-            'l_region_weight': 3.0,
-            'f4_frame_weight': 1.5,
-            'overlap_consistency_weight': 0.2,
-            'grad_loss_weight': 0.1,
-            'ssim_loss_weight': 0.05,
-            'optim_g': {'type': 'Adam', 'lr': 1.5e-4, 'weight_decay': 0, 'betas': [0.9, 0.99]},
-            'scheduler': {'type': 'MultiStepLR', 'milestones': [8], 'gamma': 0.5},
-            'pixel_opt': {'type': 'CharbonnierLoss', 'loss_weight': 1.0, 'reduction': 'mean', 'eps': 1e-9},
-        },
+        'train': train_cfg,
         'val': {'save_img': False},
     }
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--v2', action='store_true', help='探针 UCAN-HLR v2（GroupNorm 上采样 + MSE 损失，bs=2,3,4, chunk=2）')
+    args = parser.parse_args()
     assert torch.cuda.is_available(), 'CUDA device required'
 
+    hlr_opt = _v2_hlr_opt() if args.v2 else {'enabled': True}
     net_probe = build_network({
         'type': 'UCANSequence',
         'backbone_opt': _backbone_opt(),
         'token_opt': None,
-        'hlr_opt': {'enabled': True},
+        'hlr_opt': hlr_opt,
         'eval_frame_batch_size': 1,
     })
     param_counts = {
@@ -128,14 +150,21 @@ def main():
     gc.collect()
     torch.cuda.empty_cache()
 
-    # 2. H=128 BF16 训练吞吐与峰值显存探针（测试 bs=2 chunk=3,2,1 及 bs=3 chunk=2、bs=1 chunk=3）
-    configs = [
-        (128, 2, 3),
-        (128, 2, 2),
-        (128, 2, 1),
-        (128, 3, 2),
-        (128, 1, 3),
-    ]
+    # 2. H=128 BF16 训练吞吐与峰值显存探针
+    if args.v2:
+        configs = [
+            (128, 2, 2),
+            (128, 3, 2),
+            (128, 4, 2),
+        ]
+    else:
+        configs = [
+            (128, 2, 3),
+            (128, 2, 2),
+            (128, 2, 1),
+            (128, 3, 2),
+            (128, 1, 3),
+        ]
     train_matrix = []
     for height, bs, chunk in configs:
         rec = {
@@ -149,7 +178,7 @@ def main():
         torch.cuda.reset_peak_memory_stats()
         m = None
         try:
-            m = build_model(_make_hlr_train_opt(chunk=chunk))
+            m = build_model(_make_hlr_train_opt(chunk=chunk, v2=args.v2))
             batch = {
                 'lq_seq': torch.rand(bs, 9, 1, height, 512),
                 'gt_seq': torch.rand(bs, 9, 1, height, 512),
@@ -198,14 +227,15 @@ def main():
 
     out_dir = Path('docs/UCAN_exp1/diagnostics/throughput_4090_v2')
     out_dir.mkdir(parents=True, exist_ok=True)
+    out_name = 'hlr_v2_summary.json' if args.v2 else 'hlr_summary.json'
     summary = {
         'device_name': torch.cuda.get_device_name(0),
         'param_counts': param_counts,
         'eval_512x512_fp32_efbs1': eval_res,
         'train_matrix': train_matrix,
     }
-    (out_dir / 'hlr_summary.json').write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding='utf-8')
-    print(f'Saved HLR benchmark summary to {out_dir / "hlr_summary.json"}')
+    (out_dir / out_name).write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding='utf-8')
+    print(f'Saved HLR benchmark summary to {out_dir / out_name}')
 
 
 if __name__ == '__main__':
