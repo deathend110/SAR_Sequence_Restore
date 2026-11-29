@@ -401,3 +401,101 @@ def test_hlr_v2_four_step_grad_mse_and_content_variation(tmp_path):
         _, tele_a = net(batch_a['lq_seq'], frame_ids=batch_a['frame_ids'], token_quality=batch_a['token_quality'], return_telemetry=True)
         _, tele_b = net(batch_b['lq_seq'], frame_ids=batch_b['frame_ids'], token_quality=batch_b['token_quality'], return_telemetry=True)
     assert abs(tele_a['stage2_delta_rms'] - tele_b['stage2_delta_rms']) > 1e-6
+
+
+def _v2_causal_l1_hlr_opt() -> dict:
+    opt = _v2_hlr_opt()
+    opt['stage1_opt']['causal_lookahead'] = 1
+    opt['stage2_opt']['causal_lookahead'] = 0
+    return opt
+
+
+def test_hlr_v2_causal_l1_strict_future_invariance_and_equivariance():
+    """验证 UCAN-HLR v2 Causal_L1 严格满足 L=1 在线因果不变性（未来帧 >t+1 零泄漏）与置换等变性。"""
+    torch.manual_seed(101)
+    net = build_network({
+        'type': 'UCANSequence',
+        'backbone_opt': _backbone_opt(),
+        'token_opt': None,
+        'hlr_opt': _v2_causal_l1_hlr_opt(),
+        'eval_frame_batch_size': 0,
+    })
+    # 激活全部零初始化残差出口，确保 Stage1 与 Stage2 均强烈工作
+    with torch.no_grad():
+        for name, param in net.named_parameters():
+            if any(k in name for k in ('rel_frame_table', 'rel_ground_table', 'freq_mlp.2', 'wb_out', 'cons_proj', 'exit_proj')):
+                param.normal_(0.0, 0.05)
+
+    net.eval()
+    batch = _make_dummy_batch(batch_size=1, height=32, width=128, seed=19)
+    with torch.no_grad():
+        ref_out = net(batch['lq_seq'], frame_ids=batch['frame_ids'], token_quality=batch['token_quality'])
+
+        # 1. 剧烈篡改 F6, F7, F8：F0..F4（需 <= t+1 <= 5）必须严格不变
+        lq_pert_678 = batch['lq_seq'].clone()
+        lq_pert_678[:, 6:] = torch.rand_like(lq_pert_678[:, 6:])
+        out_678 = net(lq_pert_678, frame_ids=batch['frame_ids'], token_quality=batch['token_quality'])
+        assert torch.allclose(out_678[:, :5], ref_out[:, :5], atol=1e-5), (
+            f'Causal L1 leaked future frames >5 into F0..F4: max diff={(out_678[:, :5] - ref_out[:, :5]).abs().max()}'
+        )
+        assert float((out_678[:, 5:] - ref_out[:, 5:]).abs().max()) > 1e-4
+
+        # 2. 剧烈篡改 F2..F8：F0（仅允许看 F0, F1）必须严格不变
+        lq_pert_28 = batch['lq_seq'].clone()
+        lq_pert_28[:, 2:] = torch.rand_like(lq_pert_28[:, 2:])
+        out_28 = net(lq_pert_28, frame_ids=batch['frame_ids'], token_quality=batch['token_quality'])
+        assert torch.allclose(out_28[:, :1], ref_out[:, :1], atol=1e-5)
+
+        # 3. 篡改 F0（过去 H 锚点）与 F5（L=1 前瞻帧）均必须对 F4 产生真实影响
+        lq_pert_0 = batch['lq_seq'].clone()
+        lq_pert_0[:, 0] = torch.rand_like(lq_pert_0[:, 0])
+        out_0 = net(lq_pert_0, frame_ids=batch['frame_ids'], token_quality=batch['token_quality'])
+        assert float((out_0[:, 4] - ref_out[:, 4]).abs().max()) > 1e-4
+
+        lq_pert_5 = batch['lq_seq'].clone()
+        lq_pert_5[:, 5] = torch.rand_like(lq_pert_5[:, 5])
+        out_5 = net(lq_pert_5, frame_ids=batch['frame_ids'], token_quality=batch['token_quality'])
+        assert float((out_5[:, 4] - ref_out[:, 4]).abs().max()) > 1e-5
+
+        # 4. 因果模式下按物理 frame_ids 重排输入依然严格置换等变
+        perm = [4, 0, 8, 2, 6, 1, 7, 3, 5]
+        inv_perm = [0] * 9
+        for i, p in enumerate(perm):
+            inv_perm[p] = i
+        perm_out = net(
+            batch['lq_seq'][:, perm],
+            frame_ids=batch['frame_ids'][:, perm],
+            token_quality=batch['token_quality'][:, perm],
+        )[:, inv_perm]
+        assert torch.allclose(perm_out, ref_out, atol=1e-4)
+
+
+def test_hlr_v2_causal_l1_four_step_all_param_grads(tmp_path):
+    """验证 Causal_L1 模式下 4 步内全部参数均获得有限非零梯度（确保 DDP static_graph 安全）。"""
+    torch.manual_seed(42)
+    opt = _train_four_steps_opt(
+        tmp_path,
+        backbone_lr=1e-4,
+        grad_clip_norm=1.0,
+        mse_loss_weight=2.0,
+        l_region_weight=1.6,
+        f4_frame_weight=1.3,
+        overlap_consistency_weight=0.1,
+        grad_loss_weight=0.02,
+        ssim_loss_weight=0.01,
+    )
+    opt['network_g']['hlr_opt'] = _v2_causal_l1_hlr_opt()
+    model = build_model(opt)
+    batch = _make_dummy_batch(batch_size=1, height=32, width=64, seed=11)
+    for step in range(1, 5):
+        model.update_learning_rate(step)
+        model.feed_data(batch)
+        model.optimize_parameters(step)
+
+    dead = []
+    for name, param in model.net_g.named_parameters():
+        if not param.requires_grad:
+            continue
+        if param.grad is None or not torch.isfinite(param.grad).all() or float(param.grad.abs().max()) == 0.0:
+            dead.append(name)
+    assert dead == [], f'Dead params at step 4 in UCAN-HLR v2 Causal_L1: {dead}'

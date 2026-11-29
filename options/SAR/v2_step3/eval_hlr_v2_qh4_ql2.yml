@@ -1,0 +1,60 @@
+# 零样本泛化评估配置：评估 UCAN_HLR_v2 在大质量差数据集 qh4_ql2 (ΔQ=2.0) 上的序列指标。
+name: eval_hlr_v2_qh4_ql2
+
+datasets:
+  test:
+    name: sar_test_qh4_ql2
+    dataroot_lq: /data/cjz/SAR_Transformer/dataset_range_2dsft/range_2d_sft_qh4_ql2_sm1_fr1p3_fa0p5_phi0_lp0p99_hp99p9_roi600_eb64/LQ
+    dataroot_gt: /data/cjz/SAR_Transformer/dataset_range_2dsft/range_2d_sft_qh4_ql2_sm1_fr1p3_fa0p5_phi0_lp0p99_hp99p9_roi600_eb64/GT
+    split_file: docs/UCAN_exp1/splits/scene_split_v1/test.txt
+
+network_g:
+  type: UCANSequence
+  backbone_opt:
+    type: UCAN
+    upscale: 1
+    in_chans: 1
+    img_size: 128
+    embed_dim: 48
+    window_size: 16
+    img_range: 1.0
+    mlp_ratio: 1.0
+    conv_depth: 5
+    share: [N, F, N, F]
+    mhsa_num_heads: 2
+    dfl_num_heads: 1
+    use_checkpoint: false
+    upsampler: ~
+    resi_connection: 1conv
+    lksa_gate_gamma: 4.0
+  token_opt: null
+  hlr_opt:
+    enabled: true
+    stage1_enabled: true
+    stage2_enabled: true
+    stage1_opt:
+      token_dim: 128
+      num_heads: 4
+      num_layers: 3
+      ffn_ratio: 2.0
+      num_frames: 9
+      grid_w: 4
+      num_freq_bands: 8
+      kaiming_conv_init: true
+    stage2_opt:
+      embed_dim: 128
+      num_heads: 4
+      num_protos: 128
+      num_frames: 9
+      max_patch_cols: 64
+      ffn_ratio: 2.0
+      alpha_h_init_logit: -2.0
+      use_upsample_norm: true
+      exit_bias: false
+      kaiming_conv_init: true
+      gate_after_exit: true
+  train_frame_chunk_size: 2
+  eval_frame_batch_size: 1
+
+path:
+  param_key_g: params_ema

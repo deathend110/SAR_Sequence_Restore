@@ -218,12 +218,14 @@ class GDCFABlock(nn.Module):
         t_idx: torch.Tensor,
         s_idx: torch.Tensor,
         masked_src_tok: torch.Tensor | None = None,
+        causal_lookahead: int | None = None,
     ) -> torch.Tensor:
         """
         z: [B, N, D]
         q_tok: [B, N, 1]
         t_idx, s_idx: [B, N] long
         masked_src_tok: [B, N] bool，表示该 token 是否位于被屏蔽源帧内
+        causal_lookahead: 可选因果前瞻帧数（非 None 时禁止读取 t_src > t_tgt + causal_lookahead）
         """
         bsz, n_tok, _ = z.shape
         x_norm = self.ln1(z)
@@ -242,10 +244,16 @@ class GDCFABlock(nn.Module):
         logits1 = torch.matmul(q1.float(), k1.float().transpose(-2, -1)) * self.scale + geom_bias
         logits2 = torch.matmul(q2.float(), k2.float().transpose(-2, -1)) * self.scale + geom_bias
 
+        block = None
         if masked_src_tok is not None and masked_src_tok.any():
             # 禁止跨帧读取被屏蔽来源帧，但始终保留对自身 token 的注意力通路以防全 -inf
             eye = torch.eye(n_tok, dtype=torch.bool, device=z.device).unsqueeze(0)
             block = masked_src_tok.unsqueeze(1) & (~eye)
+        if causal_lookahead is not None:
+            # 严格在线块因果掩膜：禁止 query(dim=1) 读取未来帧 t_k > t_q + causal_lookahead
+            future_block = t_idx.unsqueeze(1) > (t_idx.unsqueeze(2) + int(causal_lookahead))
+            block = future_block if block is None else (block | future_block)
+        if block is not None:
             logits1 = logits1.masked_fill(block.unsqueeze(1), float('-inf'))
             logits2 = logits2.masked_fill(block.unsqueeze(1), float('-inf'))
 
@@ -388,6 +396,7 @@ class MultiViewStripConsensus(nn.Module):
         s_idx: torch.Tensor,
         q_tok: torch.Tensor,
         masked_src_tok: torch.Tensor | None = None,
+        causal_lookahead: int | None = None,
     ) -> tuple[torch.Tensor, float]:
         """
         u: [B, T, C, H, W]
@@ -409,13 +418,15 @@ class MultiViewStripConsensus(nn.Module):
         rel_score = self.score_mlp(torch.cat([strip_desc, q_f], dim=-1)).squeeze(-1).float()
         rel_score = rel_score + self.quality_logit_scale.float() * q_tok.squeeze(-1).float()
 
-        # 仅在物理地面位置 s 相等的多帧条带间聚合，且遵守来源掩膜
+        # 仅在物理地面位置 s 相等的多帧条带间聚合，且遵守来源掩膜与可选因果前瞻约束
         same_ground = s_idx.unsqueeze(2) == s_idx.unsqueeze(1)  # [B, N, N]
         if masked_src_tok is not None and masked_src_tok.any():
             same_frame = t_idx.unsqueeze(2) == t_idx.unsqueeze(1)
             allow = same_ground & (same_frame | (~masked_src_tok.unsqueeze(1)))
         else:
             allow = same_ground
+        if causal_lookahead is not None:
+            allow = allow & (t_idx.unsqueeze(1) <= (t_idx.unsqueeze(2) + int(causal_lookahead)))
 
         logits = rel_score.unsqueeze(1).expand(bsz, n_tok, n_tok).masked_fill(~allow, float('-inf'))
         weights = torch.softmax(logits, dim=-1).to(dtype=strips.dtype)  # [B, N, N]
@@ -444,6 +455,7 @@ class Stage1CalibrationModule(nn.Module):
         grid_w: int = 4,
         num_freq_bands: int = 8,
         kaiming_conv_init: bool = False,
+        causal_lookahead: int | None = None,
     ):
         super().__init__()
         self.in_ch = in_ch
@@ -451,6 +463,9 @@ class Stage1CalibrationModule(nn.Module):
         self.grid_w = grid_w
         self.num_frames = num_frames
         self.kaiming_conv_init = bool(kaiming_conv_init)
+        if causal_lookahead is not None and int(causal_lookahead) < 0:
+            raise ValueError(f'causal_lookahead must be >= 0 or None, got {causal_lookahead}')
+        self.causal_lookahead = None if causal_lookahead is None else int(causal_lookahead)
 
         self.tokenizer = RSDTokenizer(in_ch=in_ch, token_dim=token_dim, grid_w=grid_w, num_freq_bands=4)
         self.frame_embed = nn.Embedding(num_frames, token_dim)
@@ -534,12 +549,17 @@ class Stage1CalibrationModule(nn.Module):
             masked_src_tok = masked_frame_bool.unsqueeze(-1).expand(bsz, t_count, self.grid_w).reshape(bsz, t_count * self.grid_w)
 
         z = z0
-        for layer in self.layers:
-            z = layer(z, q_tok=q_tok, t_idx=t_idx, s_idx=s_idx, masked_src_tok=masked_src_tok)
+        for idx, layer in enumerate(self.layers):
+            # 因果模式下仅第 0 层使用前瞻预算 L，后续各层与多视角共识严格 L=0，确保 Stage1 端到端前瞻不超过 L
+            layer_la = None if self.causal_lookahead is None else (self.causal_lookahead if idx == 0 else 0)
+            z = layer(z, q_tok=q_tok, t_idx=t_idx, s_idx=s_idx, masked_src_tok=masked_src_tok, causal_lookahead=layer_la)
 
         delta_z = (z - z0).reshape(bsz, t_count, self.grid_w, self.token_dim)
         u_cal, tele = self.writeback(u, delta_z, q_strip)
-        u_out, cons_rms = self.consensus(u_cal, t_idx=t_idx, s_idx=s_idx, q_tok=q_tok, masked_src_tok=masked_src_tok)
+        cons_la = None if self.causal_lookahead is None else 0
+        u_out, cons_rms = self.consensus(
+            u_cal, t_idx=t_idx, s_idx=s_idx, q_tok=q_tok, masked_src_tok=masked_src_tok, causal_lookahead=cons_la
+        )
 
         if return_telemetry:
             tele['stage1_cons_delta_rms'] = cons_rms
@@ -598,7 +618,12 @@ class _CrossAttnFFNBlock(nn.Module):
             empty_rows = ~safe_mask.any(dim=-1)
             if empty_rows.any():
                 safe_mask[empty_rows, 0] = True
-            attn_mask = safe_mask[:, None, None, :].expand(nb, self.num_heads, lq, lk)
+            if safe_mask.dim() == 2:
+                attn_mask = safe_mask[:, None, None, :].expand(nb, self.num_heads, lq, lk)
+            elif safe_mask.dim() == 3:
+                attn_mask = safe_mask[:, None, :, :].expand(nb, self.num_heads, lq, lk)
+            else:
+                raise ValueError(f'kv_valid_mask must be 2D or 3D, got shape {tuple(safe_mask.shape)}')
 
         out = F.scaled_dot_product_attention(q, k, v, attn_mask=attn_mask)
         out = out.permute(0, 2, 1, 3).reshape(nb, lq, self.dim)
@@ -686,6 +711,7 @@ class Stage2HLRetrievalModule(nn.Module):
         exit_bias: bool = True,
         kaiming_conv_init: bool = False,
         gate_after_exit: bool = False,
+        causal_lookahead: int | None = None,
     ):
         super().__init__()
         self.in_ch = in_ch
@@ -698,6 +724,9 @@ class Stage2HLRetrievalModule(nn.Module):
         self.exit_bias = bool(exit_bias)
         self.kaiming_conv_init = bool(kaiming_conv_init)
         self.gate_after_exit = bool(gate_after_exit)
+        if causal_lookahead is not None and int(causal_lookahead) < 0:
+            raise ValueError(f'causal_lookahead must be >= 0 or None, got {causal_lookahead}')
+        self.causal_lookahead = None if causal_lookahead is None else int(causal_lookahead)
 
         # 1. 8x8 固定物理分块高频差分编码器: [u4, u4 - up(avg_pool_8(u4))] (96 -> 128)
         self.patch_stem = nn.Sequential(
@@ -908,15 +937,46 @@ class Stage2HLRetrievalModule(nn.Module):
         for d_layer in self.distill_layers:
             proto = d_layer(proto, h_all_tokens, h_valid_mask=h_all_valid)
 
-        # 2b. 同行局部 H tokens: [B*Hp, 2*Wp, D]，与全局字典拼接成 256 个双源 key
+        # 2b. 同行局部 H tokens: [B*Hp, 2*Wp, D]，与全局字典拼接成双源 key
         row_h_tokens = h_grid_pe.permute(0, 2, 1, 3, 4).reshape(bsz * hp, 2 * wp, self.embed_dim)
         row_h_valid = h_patch_valid.unsqueeze(1).expand(bsz, hp, 2, wp).reshape(bsz * hp, 2 * wp)
 
-        dict_expand = proto.unsqueeze(1).expand(bsz, hp, self.num_protos, self.embed_dim).reshape(bsz * hp, self.num_protos, self.embed_dim)
-        dict_valid = has_any_h.unsqueeze(1).expand(bsz, hp).unsqueeze(-1).expand(bsz, hp, self.num_protos).reshape(bsz * hp, self.num_protos)
+        if self.causal_lookahead is None:
+            dict_expand = proto.unsqueeze(1).expand(bsz, hp, self.num_protos, self.embed_dim).reshape(bsz * hp, self.num_protos, self.embed_dim)
+            dict_valid = has_any_h.unsqueeze(1).expand(bsz, hp).unsqueeze(-1).expand(bsz, hp, self.num_protos).reshape(bsz * hp, self.num_protos)
+            kv_tokens = torch.cat([dict_expand, row_h_tokens], dim=1)  # [B*Hp, M + 2*Wp, D]
+            kv_valid = torch.cat([dict_valid, row_h_valid], dim=1)
+            q_frame_has_h = has_any_h.unsqueeze(1).expand(bsz, t_count)  # [B, T]
+        else:
+            # 严格因果模式：对仅允许看到左锚点（slot 0）的查询帧，使用仅由 slot 0 蒸馏出的独立原型字典，杜绝未来右锚点泄漏
+            h_s0_tokens = h_grid_pe[:, 0].reshape(bsz, hp * wp, self.embed_dim)
+            h_s0_valid = h_patch_valid[:, 0].unsqueeze(1).expand(bsz, hp, wp).reshape(bsz, hp * wp)
+            proto_s0 = self.proto_q.to(dtype=h_s0_tokens.dtype).expand(bsz, self.num_protos, self.embed_dim)
+            for d_layer in self.distill_layers:
+                proto_s0 = d_layer(proto_s0, h_s0_tokens, h_valid_mask=h_s0_valid)
 
-        kv_tokens = torch.cat([dict_expand, row_h_tokens], dim=1)  # [B*Hp, M + 2*Wp, D]
-        kv_valid = torch.cat([dict_valid, row_h_valid], dim=1)
+            dict_s0_exp = proto_s0.unsqueeze(1).expand(bsz, hp, self.num_protos, self.embed_dim).reshape(bsz * hp, self.num_protos, self.embed_dim)
+            dict_both_exp = proto.unsqueeze(1).expand(bsz, hp, self.num_protos, self.embed_dim).reshape(bsz * hp, self.num_protos, self.embed_dim)
+            kv_tokens = torch.cat([dict_s0_exp, dict_both_exp, row_h_tokens], dim=1)  # [B*Hp, 2*M + 2*Wp, D]
+
+            # 判定每查询帧 t 是否被因果允许读取 slot 0 / slot 1（sel_fids <= frame_ids + causal_lookahead）
+            la = self.causal_lookahead
+            s0_ok = slot_valid[:, 0:1] & (sel_fids[:, 0:1] <= (frame_ids + la))  # [B, T]
+            s1_ok = slot_valid[:, 1:2] & (sel_fids[:, 1:2] <= (frame_ids + la))  # [B, T]
+            use_both = s1_ok
+            use_s0_only = s0_ok & (~s1_ok)
+            q_frame_has_h = s0_ok | s1_ok  # [B, T]
+
+            # 构造逐查询 3D 掩膜 [B*Hp, T*Wp, 2*M + 2*Wp]
+            m_s0_dict = use_s0_only.view(bsz, 1, t_count, 1, 1).expand(bsz, hp, t_count, wp, self.num_protos)
+            m_both_dict = use_both.view(bsz, 1, t_count, 1, 1).expand(bsz, hp, t_count, wp, self.num_protos)
+            m_row_s0 = s0_ok.view(bsz, 1, t_count, 1, 1) & h_patch_valid[:, 0].view(bsz, 1, 1, 1, wp)
+            m_row_s0 = m_row_s0.expand(bsz, hp, t_count, wp, wp)
+            m_row_s1 = s1_ok.view(bsz, 1, t_count, 1, 1) & h_patch_valid[:, 1].view(bsz, 1, 1, 1, wp)
+            m_row_s1 = m_row_s1.expand(bsz, hp, t_count, wp, wp)
+            kv_valid = torch.cat([m_s0_dict, m_both_dict, m_row_s0, m_row_s1], dim=-1).reshape(
+                bsz * hp, t_count * wp, 2 * self.num_protos + 2 * wp
+            )
 
         # 3. 各帧同行 query [B*Hp, T*Wp, D] 双层交叉检索
         q_frame_pe = self.q_frame_embed(frame_ids).view(bsz, t_count, 1, 1, self.embed_dim)
@@ -927,9 +987,9 @@ class Stage2HLRetrievalModule(nn.Module):
         for c_layer in self.cross_layers:
             q_rows = c_layer(q_rows, kv_tokens, kv_valid_mask=kv_valid)
 
-        # 按 batch 是否存在有效未屏蔽 H 源进行安全隔离掩膜
-        row_batch_valid = has_any_h.unsqueeze(1).expand(bsz, hp).reshape(bsz * hp, 1, 1).to(q_rows.dtype)
-        retrieved_rows = self.retrieved_norm(q_rows) * row_batch_valid
+        # 按每帧是否存在因果允许且未屏蔽的 H 源进行安全隔离掩膜
+        row_frame_valid = q_frame_has_h.view(bsz, 1, t_count, 1, 1).expand(bsz, hp, t_count, wp, 1).reshape(bsz * hp, t_count * wp, 1).to(q_rows.dtype)
+        retrieved_rows = self.retrieved_norm(q_rows) * row_frame_valid
 
         retrieved_grid = (
             retrieved_rows.reshape(bsz, hp, t_count, wp, self.embed_dim)
@@ -957,8 +1017,8 @@ class Stage2HLRetrievalModule(nn.Module):
             delta_raw = self.exit_proj(up_feat) * full_gate
         else:
             delta_raw = self.exit_proj(up_feat * full_gate)
-        batch_mask = has_any_h.view(bsz, 1, 1, 1, 1).to(dtype=u4.dtype)
-        delta_u4 = delta_raw.reshape(bsz, t_count, ch, height, width) * batch_mask
+        frame_mask = q_frame_has_h.view(bsz, t_count, 1, 1, 1).to(dtype=u4.dtype)
+        delta_u4 = delta_raw.reshape(bsz, t_count, ch, height, width) * frame_mask
         u4_out = u4 + delta_u4
 
         if return_telemetry:
