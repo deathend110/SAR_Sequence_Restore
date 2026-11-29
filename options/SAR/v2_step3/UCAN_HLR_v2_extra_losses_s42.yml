@@ -1,0 +1,200 @@
+# UCAN-HLR v2 + 物理导向新注册多损失组合模板（供 HLR_v2 基准完成后单变量/组合消融直接调用）：
+# 核心特点：
+# 1. 开启 spatial_weight_mode: aperture（600px 合成孔径连续有效质量曲线替代硬二值阶跃权重）；
+# 2. 通过 train.extra_losses 模块化挂载 LOSS_REGISTRY 注册损失：
+#    - SSIMLoss(cs_only=true)：仅约束对比度与结构，剥离局部亮度项以根除均值直流漂移；
+#    - FFTAmplitudePhaseLoss(dc_weight=0.0)：零频隔离的对数幅度谱 + 能量加权余弦相位损失，抑制 1-bit 奇次谐波；
+#    - SWTLoss(sym19, levels=1)：正交距离向(LH)/方位向(HL)小波高频子带匹配；
+#    - LDLArtifactPeakLoss：局部残差方差伪影抑制 + 强散射点幅度焦点补偿（针对 peak_err 与 false_bright）；
+#    - DirectionalOverlapLoss：按合成孔径质量单向 Stop-Gradient 跨视角自蒸馏（防止低质帧反向拉低 F0/F8）；
+#    - VValleyEquilibriumLoss：锚点解耦的 V 谷超额误差惩罚（定向拉平 F4 与 F0/F8 落差）。
+name: ucan_seq_HLR_v2_extra_losses_s42
+model_type: UCANSequenceModel
+scale: 1
+num_gpu: 1
+manual_seed: 42
+
+datasets:
+  train:
+    name: sar_seq_train
+    type: SARSequenceDataset
+    dataroot_lq: /data/cjz/SAR_Transformer/dataset_range_2dsft/range_2d_sft_qh2p5_ql1p5_s1_fr0p9_fa0p5_phi0_lp0p99_hp99p9_roi600_eb64/LQ
+    dataroot_gt: /data/cjz/SAR_Transformer/dataset_range_2dsft/range_2d_sft_qh2p5_ql1p5_s1_fr0p9_fa0p5_phi0_lp0p99_hp99p9_roi600_eb64/GT
+    split_file: docs/UCAN_exp1/splits/scene_split_v1/train.txt
+    crop_height: 128
+    deterministic_crop_seed: 42
+    grid_h: 4
+    grid_w: 4
+    use_shuffle: true
+    num_worker_per_gpu: 4
+    batch_size_per_gpu: 4
+    dataset_enlarge_ratio: 1
+    prefetch_mode: null
+  val:
+    name: sar_seq_val
+    type: SARSequenceDataset
+    dataroot_lq: /data/cjz/SAR_Transformer/dataset_range_2dsft/range_2d_sft_qh2p5_ql1p5_s1_fr0p9_fa0p5_phi0_lp0p99_hp99p9_roi600_eb64/LQ
+    dataroot_gt: /data/cjz/SAR_Transformer/dataset_range_2dsft/range_2d_sft_qh2p5_ql1p5_s1_fr0p9_fa0p5_phi0_lp0p99_hp99p9_roi600_eb64/GT
+    split_file: docs/UCAN_exp1/splits/scene_split_v1/val.txt
+    crop_height: null
+    grid_h: 4
+    grid_w: 4
+
+network_g:
+  type: UCANSequence
+  backbone_opt:
+    type: UCAN
+    upscale: 1
+    in_chans: 1
+    img_size: 128
+    embed_dim: 48
+    window_size: 16
+    img_range: 1.0
+    mlp_ratio: 1.0
+    conv_depth: 5
+    share:
+    - N
+    - F
+    - N
+    - F
+    mhsa_num_heads: 2
+    dfl_num_heads: 1
+    use_checkpoint: false
+    upsampler: null
+    resi_connection: 1conv
+    lksa_gate_gamma: 4.0
+  token_opt: null
+  hlr_opt:
+    enabled: true
+    stage1_enabled: true
+    stage2_enabled: true
+    stage1_opt:
+      token_dim: 128
+      num_heads: 4
+      num_layers: 3
+      ffn_ratio: 2.0
+      num_frames: 9
+      grid_w: 4
+      num_freq_bands: 8
+      kaiming_conv_init: true
+    stage2_opt:
+      embed_dim: 128
+      num_heads: 4
+      num_protos: 128
+      num_frames: 9
+      max_patch_cols: 64
+      ffn_ratio: 2.0
+      alpha_h_init_logit: -2.0
+      use_upsample_norm: true
+      exit_bias: false
+      kaiming_conv_init: true
+      gate_after_exit: true
+  train_frame_chunk_size: 2
+  eval_frame_batch_size: 1
+
+path:
+  pretrain_backbone_g: experiments/ucan_a_init_scene_v1/models/net_g_best_psnr.pth
+  strict_load_g: true
+  param_key_g: params
+  resume_state: null
+
+train:
+  total_iter: 4500
+  warmup_iter: -1
+  ema_decay: 0.9985
+  ema_warmup: true
+  amp_dtype: bf16
+  freeze_backbone_iters: 1500
+  backbone_lr: 1.0e-05
+  grad_clip_norm: 1.0
+  mse_loss_weight: 2.0
+  l_region_weight: 1.6
+  f4_frame_weight: 1.3
+  spatial_weight_mode: aperture
+  aperture_length: 600.0
+  optim_g:
+    type: Adam
+    lr: 0.00015
+    weight_decay: 0
+    betas:
+    - 0.9
+    - 0.99
+  scheduler:
+    type: MultiStepLR
+    milestones:
+    - 2800
+    - 3800
+    gamma: 0.5
+  pixel_opt:
+    type: CharbonnierLoss
+    loss_weight: 1.0
+    reduction: mean
+    eps: 1.0e-09
+  extra_losses:
+  - type: SSIMLoss
+    log_key: l_cs_ssim
+    loss_weight: 0.015
+    window_size: 11
+    cs_only: true
+  - type: FFTAmplitudePhaseLoss
+    log_key: l_fft_ap
+    loss_weight: 0.05
+    amp_weight: 1.0
+    phase_weight: 0.2
+    dc_weight: 0.0
+    log_amp: true
+  - type: SWTLoss
+    log_key: l_swt
+    loss_weight: 0.5
+    loss_weight_ll: 0.0
+    loss_weight_lh: 0.02
+    loss_weight_hl: 0.02
+    loss_weight_hh: 0.01
+    wavelet: sym19
+  - type: LDLArtifactPeakLoss
+    log_key: l_ldl_peak
+    loss_weight: 0.1
+    ksize: 7
+    artifact_alpha: 0.5
+    peak_alpha: 1.5
+    peak_gamma: 2.0
+  - type: DirectionalOverlapLoss
+    log_key: l_dir_overlap
+    loss_weight: 0.1
+    aperture_length: 600.0
+  - type: VValleyEquilibriumLoss
+    log_key: l_valley_eq
+    loss_weight: 0.3
+    metric: charbonnier
+    anchor_frames:
+    - 0
+    - 8
+
+val:
+  val_freq: 4500
+  val_iters: &id001
+  - 1000
+  - 1500
+  - 2500
+  - 3500
+  - 4500
+  save_img: false
+  pbar: false
+  metrics:
+    psnr:
+      type: calculate_psnr
+      crop_border: 0
+      test_y_channel: false
+    ssim:
+      type: calculate_ssim
+      crop_border: 0
+      test_y_channel: false
+
+logger:
+  print_freq: 200
+  save_checkpoint_freq: 4500
+  save_checkpoint_iters: *id001
+  use_tb_logger: true
+  wandb:
+    project: null
+    resume_id: null

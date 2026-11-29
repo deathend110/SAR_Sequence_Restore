@@ -1,5 +1,6 @@
 import torch
 from collections import OrderedDict
+from copy import deepcopy
 from os import path as osp
 from tqdm import tqdm
 
@@ -63,12 +64,36 @@ class SRModel(BaseModel):
         else:
             self.cri_perceptual = None
 
-        if self.cri_pix is None and self.cri_perceptual is None:
-            raise ValueError('Both pixel and perceptual losses are None.')
+        self.extra_losses = self._build_extra_losses(train_opt)
+
+        if self.cri_pix is None and self.cri_perceptual is None and not self.extra_losses:
+            raise ValueError('All of pixel, perceptual, and extra_losses are None.')
 
         # set up optimizers and schedulers
         self.setup_optimizers()
         self.setup_schedulers()
+
+    def _build_extra_losses(self, train_opt) -> list[tuple[str, torch.nn.Module, bool]]:
+        """解析 train.extra_losses 配置列表，支持任意多个 LOSS_REGISTRY 已注册损失组合。"""
+        raw_list = train_opt.get('extra_losses', None)
+        if not raw_list:
+            return []
+        if not isinstance(raw_list, (list, tuple)):
+            raise ValueError(f'train.extra_losses must be a list of loss option dicts, got {type(raw_list)}.')
+
+        built: list[tuple[str, torch.nn.Module, bool]] = []
+        used_keys: set[str] = set()
+        for idx, item in enumerate(raw_list):
+            cfg = deepcopy(item)
+            log_key = cfg.pop('log_key', None)
+            use_spatial_weight = bool(cfg.pop('use_spatial_weight', True))
+            cri = build_loss(cfg).to(self.device)
+            if not log_key:
+                base_key = f'l_{cri.__class__.__name__}'
+                log_key = base_key if base_key not in used_keys else f'{base_key}_{idx}'
+            used_keys.add(log_key)
+            built.append((log_key, cri, use_spatial_weight))
+        return built
 
     def setup_optimizers(self):
         train_opt = self.opt['train']
@@ -109,6 +134,13 @@ class SRModel(BaseModel):
             if l_style is not None:
                 l_total += l_style
                 loss_dict['l_style'] = l_style
+
+        for log_key, cri_extra, _ in getattr(self, 'extra_losses', ()):
+            if getattr(cri_extra, 'is_sequence_loss', False):
+                raise ValueError(f'Sequence loss [{cri_extra.__class__.__name__}] requires UCANSequenceModel.')
+            l_ext = cri_extra(self.output, self.gt)
+            l_total += l_ext
+            loss_dict[log_key] = l_ext
 
         l_total.backward()
         self.optimizer_g.step()

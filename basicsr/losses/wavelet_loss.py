@@ -11,6 +11,7 @@ from torch import nn
 from torch.nn import functional as F
 
 from basicsr.utils.registry import LOSS_REGISTRY
+from .loss_util import weight_reduce_loss
 
 # PyWavelets 1.8.0 的 sym19 分析低通系数；固定系数避免新增运行时依赖。
 _SYM19_DEC_LO = (
@@ -68,6 +69,7 @@ class SWTLoss(nn.Module):
         loss_weight_ll/lh/hl/hh (float): 各子带权重，默认均为 0.01。
         wavelet (str): 'sym19'（UCAN 使用的 38 tap 滤波器）或 'haar'。
         mode (str): 'reflect'（默认，避免将 patch 两侧相接）或 'periodic'。
+        levels (int): 平稳小波（à trous 空洞卷积）分解层数，默认 1。
         reduction (str): 'none' 返回 NCHW 逐位置加权和；也支持 'mean'、'sum'。
     """
 
@@ -79,6 +81,7 @@ class SWTLoss(nn.Module):
                  loss_weight_hh=0.01,
                  wavelet='sym19',
                  mode='reflect',
+                 levels=1,
                  reduction='mean'):
         super().__init__()
         if reduction not in ('none', 'mean', 'sum'):
@@ -87,6 +90,8 @@ class SWTLoss(nn.Module):
             raise ValueError(f'Unsupported SWT boundary mode: {mode}.')
         if wavelet not in ('sym19', 'haar'):
             raise ValueError(f'Unsupported wavelet: {wavelet}. Supported ones are sym19 and haar.')
+        if not isinstance(levels, int) or levels < 1:
+            raise ValueError(f'SWT levels must be a positive integer, got {levels}.')
         weights = (loss_weight, loss_weight_ll, loss_weight_lh, loss_weight_hl, loss_weight_hh)
         if any(not math.isfinite(w) or w < 0 for w in weights):
             raise ValueError('SWT loss weights must be finite and nonnegative.')
@@ -95,6 +100,7 @@ class SWTLoss(nn.Module):
         self.subband_weights = (loss_weight_ll, loss_weight_lh, loss_weight_hl, loss_weight_hh)
         self.wavelet = wavelet
         self.mode = mode
+        self.levels = levels
         self.reduction = reduction
 
         dec_lo = torch.tensor(_SYM19_DEC_LO if wavelet == 'sym19' else (2**-0.5, 2**-0.5), dtype=torch.float64)
@@ -106,40 +112,62 @@ class SWTLoss(nn.Module):
         self.register_buffer('row_filters', filters.reshape(2, 1, 1, -1))
         self.register_buffer('col_filters', filters.reshape(2, 1, -1, 1))
 
-    def _pad(self, x, dim):
+    def _pad(self, x, dim, dilation=1):
         size = self.row_filters.shape[-1]
-        before, after = size // 2 - 1, size // 2
+        before = (size // 2 - 1) * dilation
+        after = (size // 2) * dilation
         if self.mode == 'periodic':
             # 模索引支持奇数尺寸，也支持尺寸小于滤波器长度的输入。
             indices = torch.arange(-before, x.shape[dim] + after, device=x.device) % x.shape[dim]
             return x.index_select(dim, indices)
-        if x.shape[dim] <= after:
-            raise ValueError(f'{self.wavelet} reflect padding requires each spatial dimension > {after}.')
+        if x.shape[dim] <= max(before, after):
+            raise ValueError(f'{self.wavelet} reflect padding requires each spatial dimension > {max(before, after)}.')
         pad = (before, after, 0, 0) if dim == 3 else (0, 0, before, after)
         return F.pad(x, pad, mode='reflect')
 
-    def transform(self, x):
-        """返回 [N, C, 4, H, W] 系数；保持空间位置，不做阈值去噪或下采样。"""
+    def _transform_single_level(self, x, dilation=1):
+        """单层空洞平稳小波分解，返回 [N, C, 4, H, W] (LL, LH, HL, HH)。"""
         if x.ndim != 4 or not x.is_floating_point() or x.numel() == 0:
             raise ValueError('SWT expects a nonempty floating-point NCHW tensor.')
         channels = x.shape[1]
         row = self.row_filters.to(x).repeat(channels, 1, 1, 1)
         col = self.col_filters.to(x).repeat(2 * channels, 1, 1, 1)
-        horizontal = F.conv2d(self._pad(x, 3), row, groups=channels)
-        bands = F.conv2d(self._pad(horizontal, 2), col, groups=2 * channels)
+        horizontal = F.conv2d(self._pad(x, 3, dilation=dilation), row, dilation=(1, dilation), groups=channels)
+        bands = F.conv2d(self._pad(horizontal, 2, dilation=dilation), col, dilation=(dilation, 1), groups=2 * channels)
         return bands.reshape(x.shape[0], channels, 4, x.shape[2], x.shape[3])
 
-    def forward(self, pred, target):
+    def transform(self, x):
+        """返回第 1 层 [N, C, 4, H, W] 系数；保持空间位置，不做阈值去噪或下采样。"""
+        return self._transform_single_level(x, dilation=1)
+
+    def forward(self, pred, target, weight=None, **kwargs):
         if pred.shape != target.shape:
             raise ValueError('SWT prediction and target must have identical shapes; broadcasting is not supported.')
         if pred.dtype != target.dtype or pred.device != target.device:
             raise ValueError('SWT prediction and target must have the same dtype and device.')
-        # 线性变换满足 W(pred)-W(target)=W(pred-target)，只变换残差可减少计算和中间张量。
-        residual_bands = self.transform(pred - target).abs()
-        weights = residual_bands.new_tensor(self.subband_weights).view(1, 1, 4, 1, 1)
-        loss = (residual_bands * weights).sum(dim=2)
+
+        # 线性变换满足 W(pred)-W(target)=W(pred-target)，逐层分解残差 LL 子带可节省显存与计算。
+        subband_w = pred.new_tensor(self.subband_weights).view(1, 1, 4, 1, 1)
+        curr = pred - target
+        total_map = None
+        for lvl in range(self.levels):
+            dilation = 2 ** lvl
+            bands = self._transform_single_level(curr, dilation=dilation)
+            is_last = (lvl == self.levels - 1)
+            if is_last:
+                lvl_map = (bands.abs() * subband_w).sum(dim=2)
+            else:
+                # 中间层仅累计高频细节子带 (LH/HL/HH)，将低频 LL 送入下一尺度继续分解
+                hf_w = subband_w[:, :, 1:, :, :]
+                lvl_map = (bands[:, :, 1:, :, :].abs() * hf_w).sum(dim=2)
+                curr = bands[:, :, 0, :, :]
+            total_map = lvl_map if total_map is None else (total_map + lvl_map)
+
+        if weight is not None:
+            return self.loss_weight * weight_reduce_loss(total_map, weight=weight, reduction=self.reduction)
+
         if self.reduction == 'mean':
-            loss = loss.mean()
+            total_map = total_map.mean()
         elif self.reduction == 'sum':
-            loss = loss.sum()
-        return self.loss_weight * loss
+            total_map = total_map.sum()
+        return self.loss_weight * total_map

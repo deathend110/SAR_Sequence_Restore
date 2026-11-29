@@ -10,6 +10,7 @@ from torch.nn.parallel import DistributedDataParallel
 from basicsr.archs import build_network
 from basicsr.data.sar_sequence_dataset import DEFAULT_H_INTERVALS
 from basicsr.losses import build_loss
+from basicsr.losses.sar_loss import compute_synthetic_aperture_quality
 from basicsr.utils import get_root_logger
 from basicsr.utils.registry import MODEL_REGISTRY
 from .sequence_validation import SequenceDistributedValidationMixin
@@ -91,6 +92,10 @@ class UCANSequenceModel(SequenceDistributedValidationMixin, SRModel):
         self.mse_loss_weight = float(train_opt.get('mse_loss_weight', 0.0))
         self.l_region_weight = float(train_opt.get('l_region_weight', 1.0))
         self.f4_frame_weight = float(train_opt.get('f4_frame_weight', 1.0))
+        self.spatial_weight_mode = str(train_opt.get('spatial_weight_mode', 'step')).lower()
+        if self.spatial_weight_mode not in ('step', 'aperture'):
+            raise ValueError(f'Unsupported spatial_weight_mode: {self.spatial_weight_mode}. Use "step" or "aperture".')
+        self.aperture_length = float(train_opt.get('aperture_length', 600.0))
         self.overlap_consistency_weight = float(train_opt.get('overlap_consistency_weight', 0.0))
         self.grad_loss_weight = float(train_opt.get('grad_loss_weight', 0.0))
         self.ssim_loss_weight = float(train_opt.get('ssim_loss_weight', 0.0))
@@ -131,8 +136,15 @@ class UCANSequenceModel(SequenceDistributedValidationMixin, SRModel):
         else:
             self.cri_perceptual = None
 
-        if self.cri_pix is None and self.cri_perceptual is None:
-            raise ValueError('Both pixel and perceptual losses are None.')
+        self.extra_losses = self._build_extra_losses(train_opt)
+        if self.extra_losses:
+            extra_desc = ', '.join(
+                f'{k}:{cri.__class__.__name__}(spatial_w={sw})' for k, cri, sw in self.extra_losses
+            )
+            logger.info(f'Extra registered losses enabled ({self.spatial_weight_mode}): {extra_desc}')
+
+        if self.cri_pix is None and self.cri_perceptual is None and not self.extra_losses:
+            raise ValueError('All of pixel, perceptual, and extra_losses are None.')
 
         self.setup_optimizers()
         self.setup_schedulers()
@@ -177,20 +189,27 @@ class UCANSequenceModel(SequenceDistributedValidationMixin, SRModel):
 
     def _get_canonical_weights(self, width: int, device: torch.device, dtype: torch.dtype) -> torch.Tensor:
         """构造并缓存标准 9 帧的 H/L 空间权重图 [9, 1, 1, W]，均值严格归一化为 1.0。"""
-        key = (width, str(device), str(dtype))
+        key = (width, self.spatial_weight_mode, self.aperture_length, str(device), str(dtype))
         if key in self._weight_cache:
             return self._weight_cache[key]
 
         weights = torch.ones((9, 1, 1, width), dtype=dtype, device=device)
         if self.l_region_weight != 1.0:
-            cols = torch.arange(width, device=device, dtype=torch.float32)
-            scale = 512.0 / float(width)
-            for t in range(9):
-                g_cols = 128.0 * float(t) + cols * scale
-                is_h = torch.zeros(width, dtype=torch.bool, device=device)
-                for h0, h1 in DEFAULT_H_INTERVALS:
-                    is_h |= (g_cols >= float(h0)) & (g_cols < float(h1))
-                weights[t, 0, 0, ~is_h] = self.l_region_weight
+            if self.spatial_weight_mode == 'aperture':
+                fids_canon = torch.arange(9, device=device, dtype=torch.long).unsqueeze(0)
+                q_ap = compute_synthetic_aperture_quality(
+                    fids_canon, width=width, aperture_length=self.aperture_length
+                ).squeeze(0).to(dtype=dtype)  # [9, 1, 1, W]
+                weights = 1.0 + (self.l_region_weight - 1.0) * (1.0 - q_ap)
+            else:
+                cols = torch.arange(width, device=device, dtype=torch.float32)
+                scale = 512.0 / float(width)
+                for t in range(9):
+                    g_cols = 128.0 * float(t) + cols * scale
+                    is_h = torch.zeros(width, dtype=torch.bool, device=device)
+                    for h0, h1 in DEFAULT_H_INTERVALS:
+                        is_h |= (g_cols >= float(h0)) & (g_cols < float(h1))
+                    weights[t, 0, 0, ~is_h] = self.l_region_weight
         if self.f4_frame_weight != 1.0:
             weights[4] = weights[4] * self.f4_frame_weight
 
@@ -288,8 +307,9 @@ class UCANSequenceModel(SequenceDistributedValidationMixin, SRModel):
         self.output = self.output.float()
 
         bsz, t_count, ch, height, width = self.output.shape
+        gt_seq_f32 = self.gt.float()
         pred_flat = self.output.reshape(bsz * t_count, ch, height, width)
-        gt_flat = self.gt.reshape(bsz * t_count, ch, height, width)
+        gt_flat = gt_seq_f32.reshape(bsz * t_count, ch, height, width)
         weight_flat = self._build_batch_weight_flat(bsz, t_count, height, width, pred_flat.device, pred_flat.dtype)
 
         l_total = 0
@@ -332,6 +352,15 @@ class UCANSequenceModel(SequenceDistributedValidationMixin, SRModel):
             l_ssim = self.ssim_loss_weight * self._compute_ssim_loss(pred_flat, gt_flat, bsz, t_count)
             l_total = l_total + l_ssim
             loss_dict['l_ssim'] = l_ssim
+
+        for log_key, cri_extra, use_spatial_weight in getattr(self, 'extra_losses', ()):
+            if getattr(cri_extra, 'is_sequence_loss', False):
+                l_ext = cri_extra(self.output, gt_seq_f32, frame_ids=self.frame_ids)
+            else:
+                w_arg = weight_flat if use_spatial_weight else None
+                l_ext = cri_extra(pred_flat, gt_flat, weight=w_arg)
+            l_total = l_total + l_ext
+            loss_dict[log_key] = l_ext
 
         l_total.backward()
 
