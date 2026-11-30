@@ -551,7 +551,11 @@ class LKSA(nn.Module):
         gate = large_kn + self.conv3(x)
         if self.gate_gamma is not None:
             gate = self.gate_gamma * torch.tanh(gate / self.gate_gamma)
-        out = self.channel(x) * gate
+        ch_out = self.channel(x)
+        v3_adapters = getattr(self, '_v3_adapters', None)
+        if v3_adapters is not None and 'channel_lora' in v3_adapters:
+            ch_out = ch_out + v3_adapters['channel_lora'](x)
+        out = ch_out * gate
 
         return out
 
@@ -611,6 +615,10 @@ class SDFL(nn.Module):
 
         q_fope = self.pos_emb(q, n)
         k_fope = self.pos_emb(k, n)
+        v3_adapters = getattr(self, '_v3_adapters', None)
+        if v3_adapters is not None and 'rope2d' in v3_adapters:
+            q_fope = v3_adapters['rope2d'](q, q_fope, h, w)
+            k_fope = v3_adapters['rope2d'](k, k_fope, h, w)
 
         z = 1.0 / (q @ k.mean(dim=-2, keepdim=True).transpose(-2, -1) + self.eps)
         kv = (k_fope.transpose(-2, -1) * (n**-0.5)) @ (v * (n**-0.5))
@@ -646,7 +654,11 @@ class SDFL(nn.Module):
 
         # 3. concatenate halves, project, dropout
         out = torch.cat([x_spatial, x_channel], dim=-1)
-        out = self.proj_drop(self.proj(out))
+        out_proj = self.proj(out)
+        v3_adapters = getattr(self, '_v3_adapters', None)
+        if v3_adapters is not None and 'proj_lora' in v3_adapters:
+            out_proj = out_proj + v3_adapters['proj_lora'](out)
+        out = self.proj_drop(out_proj)
 
         return out, (q, k)
 
@@ -717,6 +729,10 @@ class DFRL(nn.Module):
 
         q_fope = self.pos_emb(q, n)
         k_fope = self.pos_emb(k, n)
+        v3_adapters = getattr(self, '_v3_adapters', None)
+        if v3_adapters is not None and 'rope2d' in v3_adapters:
+            q_fope = v3_adapters['rope2d'](q, q_fope, h, w)
+            k_fope = v3_adapters['rope2d'](k, k_fope, h, w)
 
         # Test local monotonicity
         #self.test_local_monotonicity(oq, ok)
@@ -761,7 +777,11 @@ class DFRL(nn.Module):
 
         out = torch.cat([x_spatial_1, x_channel_1], dim=-1)
 
-        out = self.proj_drop(self.proj(out))
+        out_proj = self.proj(out)
+        v3_adapters = getattr(self, '_v3_adapters', None)
+        if v3_adapters is not None and 'proj_lora' in v3_adapters:
+            out_proj = out_proj + v3_adapters['proj_lora'](out)
+        out = self.proj_drop(out_proj)
 
         return out
 
@@ -805,8 +825,13 @@ class WindowsAttention(nn.Module):
 
     def forward(self, x, mask=None):
         b_, n, c = x.shape
+        x_in = x
+        v3_adapters = getattr(self, '_v3_adapters', None)
 
-        q, k, v = self.to_qkv(x).chunk(3, dim=-1)
+        qkv = self.to_qkv(x_in)
+        if v3_adapters is not None and 'qkv_lora' in v3_adapters:
+            qkv = qkv + v3_adapters['qkv_lora'](x_in)
+        q, k, v = qkv.chunk(3, dim=-1)
         q, k, v = map(lambda t: rearrange(t, 'b n (h d) -> b h n d', h=self.num_heads), (q, k, v))
 
         q = q * self.scale
@@ -827,8 +852,13 @@ class WindowsAttention(nn.Module):
             attn = self.attn_drop(attn)
 
             x = (attn @ v)
-        x = self.proj(x.transpose(1, 2).reshape(b_, n, c))
-        x = self.proj_drop(x)
+        x_agg = x.transpose(1, 2).reshape(b_, n, c)
+        if v3_adapters is not None and 'post_sdpa_gate' in v3_adapters:
+            x_agg = v3_adapters['post_sdpa_gate'](x_agg, x_in)
+        x_out = self.proj(x_agg)
+        if v3_adapters is not None and 'proj_lora' in v3_adapters:
+            x_out = x_out + v3_adapters['proj_lora'](x_agg)
+        x = self.proj_drop(x_out)
         return x, attn
 
     def extra_repr(self) -> str:
@@ -854,13 +884,21 @@ class SharedWindowsAttention(nn.Module):
 
     def forward(self, x, attn, mask=None):
         b_, n, c = x.shape
+        x_in = x
+        v3_adapters = getattr(self, '_v3_adapters', None)
 
-        v = self.v(x)
+        v = self.v(x_in)
+        if v3_adapters is not None and 'v_lora' in v3_adapters:
+            v = v + v3_adapters['v_lora'](x_in)
         v = rearrange(v, 'b n (h d) -> b h n d', h=self.num_heads)
 
-        x = (attn @ v)
-        x = self.proj(x.transpose(1, 2).reshape(b_, n, c))
-        x = self.proj_drop(x)
+        x_agg = (attn @ v).transpose(1, 2).reshape(b_, n, c)
+        if v3_adapters is not None and 'post_sdpa_gate' in v3_adapters:
+            x_agg = v3_adapters['post_sdpa_gate'](x_agg, x_in)
+        x_out = self.proj(x_agg)
+        if v3_adapters is not None and 'proj_lora' in v3_adapters:
+            x_out = x_out + v3_adapters['proj_lora'](x_agg)
+        x = self.proj_drop(x_out)
         return x
 
     def extra_repr(self) -> str:

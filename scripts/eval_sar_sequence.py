@@ -235,7 +235,8 @@ def _load_eval_checkpoint(
         state = ckpt
     has_backbone_prefix = any(k.startswith('backbone.') or k.startswith('module.backbone.') for k in state.keys())
     has_extra_modules = any(
-        getattr(net, attr, None) is not None for attr in ('token_interaction', 'stage1_hlr', 'stage2_hlr')
+        getattr(net, attr, None) is not None
+        for attr in ('token_interaction', 'stage1_hlr', 'stage2_hlr', 'dec_adapt', 'stage1_v3', 'stage2_v3')
     )
     if hasattr(net, 'load_backbone_state_dict') and (not has_extra_modules) and not has_backbone_prefix:
         net.load_backbone_state_dict(state, strict=True)
@@ -340,6 +341,14 @@ def evaluate_sequence_model(
             'stage2_alpha_h': [],
             'stage2_l_gate_mean': [],
             'stage2_h_gate_mean': [],
+            'v3_s1_histo_rms': [],
+            'v3_s1_spec_rms': [],
+            'v3_s2_wavelet_rms': [],
+            'v3_s2_hbank_weight_mean': [],
+            'v3_s2_l_gate_mean': [],
+            'v3_s2_h_gate_mean': [],
+            'v3_rope_mix': [],
+            'v3_diff_lambda': [],
         }
         q_layer_moments = {}  # layer_idx -> [cnt, d_sum, d_sq, c_sum, c_sq]
         permute_equiv_max_diff = None
@@ -722,6 +731,14 @@ def evaluate_sequence_model(
                 'stage2_alpha_h',
                 'stage2_l_gate_mean',
                 'stage2_h_gate_mean',
+                'v3_s1_histo_rms',
+                'v3_s1_spec_rms',
+                'v3_s2_wavelet_rms',
+                'v3_s2_hbank_weight_mean',
+                'v3_s2_l_gate_mean',
+                'v3_s2_h_gate_mean',
+                'v3_rope_mix',
+                'v3_diff_lambda',
             ):
                 if merged_scalar_tele[hlr_k]:
                     telemetry_stats[f'{hlr_k}_mean'] = float(np.mean(merged_scalar_tele[hlr_k]))

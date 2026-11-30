@@ -1,0 +1,162 @@
+# UCAN-v3 Phase 2 (反证 1): 将 M3 无损 2D Haar DWT/iDWT 退回 8x8 stride-8 Conv + 3x Bilinear Upsample
+name: ucan_seq_v3_abl_bilinear_s42
+model_type: UCANSequenceModel
+scale: 1
+num_gpu: 2
+manual_seed: 42
+
+datasets:
+  train:
+    name: sar_seq_train
+    type: SARSequenceDataset
+    dataroot_lq: /data/cjz/SAR_Transformer/dataset_range_2dsft/range_2d_sft_qh2p5_ql1p5_s1_fr0p9_fa0p5_phi0_lp0p99_hp99p9_roi600_eb64/LQ
+    dataroot_gt: /data/cjz/SAR_Transformer/dataset_range_2dsft/range_2d_sft_qh2p5_ql1p5_s1_fr0p9_fa0p5_phi0_lp0p99_hp99p9_roi600_eb64/GT
+    split_file: docs/UCAN_exp1/splits/scene_split_v1/train.txt
+    crop_height: 128
+    deterministic_crop_seed: 42
+    grid_h: 4
+    grid_w: 4
+    use_shuffle: true
+    num_worker_per_gpu: 4
+    batch_size_per_gpu: 2
+    dataset_enlarge_ratio: 1
+    prefetch_mode: null
+  val:
+    name: sar_seq_val
+    type: SARSequenceDataset
+    dataroot_lq: /data/cjz/SAR_Transformer/dataset_range_2dsft/range_2d_sft_qh2p5_ql1p5_s1_fr0p9_fa0p5_phi0_lp0p99_hp99p9_roi600_eb64/LQ
+    dataroot_gt: /data/cjz/SAR_Transformer/dataset_range_2dsft/range_2d_sft_qh2p5_ql1p5_s1_fr0p9_fa0p5_phi0_lp0p99_hp99p9_roi600_eb64/GT
+    split_file: docs/UCAN_exp1/splits/scene_split_v1/val.txt
+    crop_height: null
+    grid_h: 4
+    grid_w: 4
+
+network_g:
+  type: UCANSequence
+  backbone_opt:
+    type: UCAN
+    upscale: 1
+    in_chans: 1
+    img_size: 128
+    embed_dim: 48
+    window_size: 16
+    img_range: 1.0
+    mlp_ratio: 1.0
+    conv_depth: 5
+    share: [N, F, N, F]
+    mhsa_num_heads: 2
+    dfl_num_heads: 1
+    use_checkpoint: false
+    upsampler: null
+    resi_connection: 1conv
+    lksa_gate_gamma: 4.0
+  token_opt: null
+  hlr_opt: null
+  v3_opt:
+    enabled: true
+    freeze_encoder_forever: true
+    causal_mode: full
+    aperture_length: 600.0
+    dec_adapt_opt:
+      enabled: true
+      lora_rank: 8
+      lora_scale: 4.0
+      use_2d_rope: true
+      use_sigmoid_gate: true
+      tune_tail_conv: true
+    stage1_opt:
+      enabled: true
+      strip_dim: 96
+      num_heads: 4
+      num_layers: 2
+      num_intensity_bins: 6
+      freq_bins_y: 8
+      freq_bins_x: 8
+      enable_overlap_gate: true
+    stage2_opt:
+      enabled: true
+      subband_dim: 96
+      num_heads: 4
+      coarse_block_size: 4
+      fine_pool_size: 2
+      top_k_blocks: 6
+      h_quality_threshold: 0.75
+      query_quality_max: 0.92
+      attn_temperature: 0.35
+      use_diff_attn: true
+      use_proto_bank: true
+      num_protos: 64
+      use_bilinear_fallback: true
+  train_frame_chunk_size: 3
+  eval_frame_batch_size: 1
+
+path:
+  pretrain_backbone_g: experiments/ucan_a_init_scene_v1/models/net_g_best_psnr.pth
+  strict_load_g: true
+  param_key_g: params
+  resume_state: null
+
+train:
+  total_iter: 4500
+  warmup_iter: 200
+  ema_decay: 0.9985
+  ema_warmup: true
+  amp_dtype: bf16
+  freeze_backbone_iters: 0
+  backbone_lr: 2.0e-05
+  grad_clip_norm: 1.0
+  mse_loss_weight: 2.0
+  l_region_weight: 1.5
+  f4_frame_weight: 1.25
+  spatial_weight_mode: aperture
+  aperture_length: 600.0
+  overlap_consistency_weight: 0.0
+  grad_loss_weight: 0.0
+  ssim_loss_weight: 0.0
+  optim_g:
+    type: Adam
+    lr: 2.0e-04
+    weight_decay: 0
+    betas: [0.9, 0.99]
+  scheduler:
+    type: MultiStepLR
+    milestones: [2600, 3700]
+    gamma: 0.5
+  pixel_opt:
+    type: CharbonnierLoss
+    loss_weight: 1.0
+    reduction: mean
+    eps: 1.0e-09
+  extra_losses:
+    - type: DirectionalOverlapLoss
+      log_key: l_dir_overlap
+      loss_weight: 0.05
+      aperture_length: 600.0
+
+val:
+  val_freq: 4500
+  val_iters: &val_pts [1000, 2000, 3000, 3800, 4500]
+  save_img: false
+  pbar: false
+  metrics:
+    psnr:
+      type: calculate_psnr
+      crop_border: 0
+      test_y_channel: false
+    ssim:
+      type: calculate_ssim
+      crop_border: 0
+      test_y_channel: false
+
+logger:
+  print_freq: 200
+  save_checkpoint_freq: 4500
+  save_checkpoint_iters: *val_pts
+  use_tb_logger: true
+  wandb:
+    project: null
+    resume_id: null
+
+dist_params:
+  backend: nccl
+  port: 29535

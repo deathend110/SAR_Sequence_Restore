@@ -10,17 +10,19 @@ from basicsr.utils.registry import ARCH_REGISTRY
 from .cross_frame_token import CrossFrameTokenInteraction
 from .hl_retrieval_token import Stage1CalibrationModule, Stage2HLRetrievalModule
 from .ucan_arch import UCAN
+from .ucan_v3_modules import AperturePhysicsCalibrator, DecAdaptController, WaveletDiffSparseRetriever
 
 
 @ARCH_REGISTRY.register()
 class UCANSequence(nn.Module):
-    """九帧 SAR 序列恢复网络（Group A 单帧、B 帧内、C 跨帧、D 质量条件化及 Step 3 UCAN-HLR 统一封装）。"""
+    """九帧 SAR 序列恢复网络（Group A-D、UCAN-HLR v1/v2 及 UCAN-v3 / UCAN-APWR 统一封装）。"""
 
     def __init__(
         self,
         backbone_opt: dict,
         token_opt: dict | None = None,
         hlr_opt: dict | None = None,
+        v3_opt: dict | None = None,
         checkpoint_rg_pair: bool = False,
         eval_frame_batch_size: int = 1,
         train_frame_chunk_size: int = 0,
@@ -60,11 +62,62 @@ class UCANSequence(nn.Module):
                 self.stage2_hlr = Stage2HLRetrievalModule(**s2_cfg)
                 self.stage2_hlr.reset_zero_init_branches()
 
+        # UCAN-v3 (UCAN-APWR): 永久冻结前段 + RG2->RG3 交界处统一注入 Stage1(AP-Calib) & Stage2(WDSR-HLR) + 解码端 Dec-Adapt
+        self.v3_enabled = False
+        self.freeze_encoder_forever = False
+        self.dec_adapt = None
+        self.stage1_v3 = None
+        self.stage2_v3 = None
+        if v3_opt is not None and v3_opt.get('enabled', True):
+            if self.token_interaction is not None or self.stage1_hlr is not None or self.stage2_hlr is not None:
+                raise ValueError('v3_opt cannot be enabled simultaneously with token_opt or hlr_opt')
+            self.v3_enabled = True
+            self.freeze_encoder_forever = bool(v3_opt.get('freeze_encoder_forever', True))
+            causal_mode = str(v3_opt.get('causal_mode', 'full')).lower()
+            aperture_length = float(v3_opt.get('aperture_length', 600.0))
+            base_ch = int(backbone_opt.get('embed_dim', 48))
+
+            dec_cfg = dict(v3_opt.get('dec_adapt_opt') or {})
+            tune_tail_conv = bool(dec_cfg.pop('tune_tail_conv', True))
+            if dec_cfg.get('enabled', True):
+                dec_cfg.pop('enabled', None)
+                self.dec_adapt = DecAdaptController(self.backbone, **dec_cfg)
+                self.dec_adapt.reset_zero_init_branches()
+
+            s1_v3_cfg = dict(v3_opt.get('stage1_opt') or {})
+            if s1_v3_cfg.get('enabled', True):
+                s1_v3_cfg.pop('enabled', None)
+                s1_v3_cfg.setdefault('in_ch', base_ch)
+                s1_v3_cfg.setdefault('aperture_length', aperture_length)
+                s1_v3_cfg.setdefault('causal_mode', causal_mode)
+                self.stage1_v3 = AperturePhysicsCalibrator(**s1_v3_cfg)
+                self.stage1_v3.reset_zero_init_branches()
+
+            s2_v3_cfg = dict(v3_opt.get('stage2_opt') or {})
+            if s2_v3_cfg.get('enabled', True):
+                s2_v3_cfg.pop('enabled', None)
+                s2_v3_cfg.setdefault('in_ch', base_ch)
+                s2_v3_cfg.setdefault('aperture_length', aperture_length)
+                s2_v3_cfg.setdefault('causal_mode', causal_mode)
+                self.stage2_v3 = WaveletDiffSparseRetriever(**s2_v3_cfg)
+                self.stage2_v3.reset_zero_init_branches()
+
+            if self.freeze_encoder_forever:
+                # 永久冻结原始 UCAN 主干权重（含 conv_first+rg_1+rg_2 及 rg_3+rg_4 原始权重），杜绝单帧先验漂移
+                for p in self.backbone.parameters():
+                    p.requires_grad = False
+                if tune_tail_conv:
+                    for tail_name in ('conv_after_body', 'conv_last'):
+                        tail_mod = getattr(self.backbone, tail_name, None)
+                        if tail_mod is not None:
+                            for p in tail_mod.parameters():
+                                p.requires_grad = True
+
     def load_backbone_state_dict(self, state_dict: dict, strict: bool = True):
         """从单帧 UCAN 或 UCANSequence checkpoint 中精确加载骨干权重（绝不重置新增模块的零初始化）。"""
         cleaned = {}
         has_backbone_prefix = any(k.startswith('backbone.') for k in state_dict.keys())
-        extra_prefixes = ('token_interaction.', 'stage1_hlr.', 'stage2_hlr.')
+        extra_prefixes = ('token_interaction.', 'stage1_hlr.', 'stage2_hlr.', 'dec_adapt.', 'stage1_v3.', 'stage2_v3.')
         for k, v in state_dict.items():
             key = k[7:] if k.startswith('module.') else k
             if has_backbone_prefix:
@@ -159,7 +212,30 @@ class UCANSequence(nn.Module):
         )
 
         # 2. 浅层特征与 UCAN 前半段（RG1 -> RG2）
-        if use_train_chunk:
+        encoder_frozen = self.freeze_encoder_forever and not any(
+            p.requires_grad
+            for m in (bb.conv_first, bb.patch_embed, bb.rg_1, bb.rg_2)
+            for p in m.parameters()
+        )
+        if encoder_frozen:
+            # 前段永久冻结：显式在 no_grad 下前向，彻底省去前 2 组 RG 的激活显存与反传计算
+            step = self.train_frame_chunk_size if (self.training and self.train_frame_chunk_size > 0) else (
+                self.eval_frame_batch_size if self.eval_frame_batch_size > 0 else chunk_bt
+            )
+            with torch.no_grad():
+                if step < chunk_bt:
+                    xf_list, ft_list = [], []
+                    for s_idx in range(0, chunk_bt, step):
+                        e_idx = min(s_idx + step, chunk_bt)
+                        xf_c, ft_c = self._encode_chunk(x_norm[s_idx:e_idx])
+                        xf_list.append(xf_c)
+                        ft_list.append(ft_c)
+                    x_first = torch.cat(xf_list, dim=0)
+                    feat = torch.cat(ft_list, dim=0)
+                else:
+                    x_first, feat = self._encode_chunk(x_norm)
+            x_size = (x_first.shape[2], x_first.shape[3])
+        elif use_train_chunk:
             step = self.train_frame_chunk_size
             xf_list, ft_list = [], []
             for s_idx in range(0, chunk_bt, step):
@@ -189,25 +265,54 @@ class UCANSequence(nn.Module):
             feat = bb.pos_drop(bb.patch_embed(x_first))  # [B*T, HW, C]
             feat = self._run_rg_pair(bb.rg_1, bb.rg_2, feat, x_size)
 
-        # 3. 纯张量转置/重排并执行 RG2 后跨帧交互（旧版 token_interaction 或 Step 3 stage1_hlr）
+        # 3. RG2 -> RG3 交界处跨帧交互（旧版 token_interaction / HLR Stage1 或 UCAN-v3 统一解码前 Stage1+Stage2）
         telemetry = {}
-        stage1_mod = self.token_interaction if self.token_interaction is not None else self.stage1_hlr
-        if stage1_mod is not None:
-            c_dim = feat.shape[-1]
-            u_spatial = feat.transpose(1, 2).reshape(bsz, t_count, c_dim, x_size[0], x_size[1])
-            inter_out = stage1_mod(
-                u_spatial,
-                frame_ids=frame_ids,
-                token_quality=token_quality,
-                masked_source_frames=masked_source_frames,
-                return_telemetry=return_telemetry,
-            )
-            if return_telemetry:
-                u_updated, tele1 = inter_out
-                telemetry.update(tele1)
-            else:
-                u_updated = inter_out
-            feat = u_updated.reshape(bsz * t_count, c_dim, x_size[0] * x_size[1]).transpose(1, 2).contiguous()
+        if self.v3_enabled:
+            if self.stage1_v3 is not None or self.stage2_v3 is not None:
+                c_dim = feat.shape[-1]
+                u_spatial = feat.transpose(1, 2).reshape(bsz, t_count, c_dim, x_size[0], x_size[1])
+                q_ap_v3 = None
+                if self.stage1_v3 is not None:
+                    u_spatial, q_ap_v3, tele1 = self.stage1_v3(
+                        u_spatial,
+                        frame_ids=frame_ids,
+                        token_quality=token_quality,
+                        masked_source_frames=masked_source_frames,
+                        return_telemetry=return_telemetry,
+                    )
+                    if return_telemetry:
+                        telemetry.update(tele1)
+                if self.stage2_v3 is not None:
+                    u_spatial, tele2 = self.stage2_v3(
+                        u_spatial,
+                        frame_ids=frame_ids,
+                        q_ap=q_ap_v3,
+                        masked_source_frames=masked_source_frames,
+                        return_telemetry=return_telemetry,
+                    )
+                    if return_telemetry:
+                        telemetry.update(tele2)
+                feat = u_spatial.reshape(bsz * t_count, c_dim, x_size[0] * x_size[1]).transpose(1, 2).contiguous()
+            if return_telemetry and self.dec_adapt is not None:
+                telemetry['v3_rope_mix'] = self.dec_adapt.get_rope_mix_mean()
+        else:
+            stage1_mod = self.token_interaction if self.token_interaction is not None else self.stage1_hlr
+            if stage1_mod is not None:
+                c_dim = feat.shape[-1]
+                u_spatial = feat.transpose(1, 2).reshape(bsz, t_count, c_dim, x_size[0], x_size[1])
+                inter_out = stage1_mod(
+                    u_spatial,
+                    frame_ids=frame_ids,
+                    token_quality=token_quality,
+                    masked_source_frames=masked_source_frames,
+                    return_telemetry=return_telemetry,
+                )
+                if return_telemetry:
+                    u_updated, tele1 = inter_out
+                    telemetry.update(tele1)
+                else:
+                    u_updated = inter_out
+                feat = u_updated.reshape(bsz * t_count, c_dim, x_size[0] * x_size[1]).transpose(1, 2).contiguous()
 
         # 4. UCAN 后半段（RG3 -> RG4）、可选 Step 3 Stage2 H->L 检索与图像重建
         if self.stage2_hlr is None:

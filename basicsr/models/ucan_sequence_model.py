@@ -155,35 +155,53 @@ class UCANSequenceModel(SequenceDistributedValidationMixin, SRModel):
         optim_type = optim_cfg.pop('type')
         base_lr = float(optim_cfg.pop('lr'))
         backbone_lr = train_opt.get('backbone_lr', None)
+        lora_lr = train_opt.get('lora_lr', None)
+        stage2_exit_lr = train_opt.get('stage2_exit_lr', None)
         logger = get_root_logger()
 
-        if backbone_lr is None:
+        frozen_count = 0
+        if backbone_lr is None and lora_lr is None and stage2_exit_lr is None:
             optim_params = []
             for k, v in self.net_g.named_parameters():
                 if v.requires_grad:
                     optim_params.append(v)
                 else:
-                    logger.warning(f'Params {k} will not be optimized.')
+                    frozen_count += 1
+            if frozen_count > 0:
+                logger.info(f'{frozen_count} frozen parameter tensors excluded from optimizer.')
             self.optimizer_g = self.get_optimizer(optim_type, optim_params, lr=base_lr, **optim_cfg)
         else:
-            backbone_params, other_params = [], []
+            backbone_params, lora_params, s2_exit_params, other_params = [], [], [], []
             for k, v in self.net_g.named_parameters():
                 if not v.requires_grad:
-                    logger.warning(f'Params {k} will not be optimized.')
+                    frozen_count += 1
                     continue
-                if k.startswith('backbone.') or k.startswith('module.backbone.'):
+                k_clean = k[7:] if k.startswith('module.') else k
+                if backbone_lr is not None and k_clean.startswith('backbone.'):
                     backbone_params.append(v)
+                elif lora_lr is not None and k_clean.startswith('dec_adapt.'):
+                    lora_params.append(v)
+                elif stage2_exit_lr is not None and k_clean.startswith('stage2_v3.exit_proj'):
+                    s2_exit_params.append(v)
                 else:
                     other_params.append(v)
             param_groups = []
+            desc = []
             if backbone_params:
                 param_groups.append({'params': backbone_params, 'lr': float(backbone_lr)})
+                desc.append(f'backbone_lr={float(backbone_lr):.3e} ({len(backbone_params)} tensors)')
+            if lora_params:
+                param_groups.append({'params': lora_params, 'lr': float(lora_lr)})
+                desc.append(f'lora_lr={float(lora_lr):.3e} ({len(lora_params)} tensors)')
+            if s2_exit_params:
+                param_groups.append({'params': s2_exit_params, 'lr': float(stage2_exit_lr)})
+                desc.append(f'stage2_exit_lr={float(stage2_exit_lr):.3e} ({len(s2_exit_params)} tensors)')
             if other_params:
                 param_groups.append({'params': other_params, 'lr': base_lr})
-            logger.info(
-                f'Differential LR: backbone_lr={float(backbone_lr):.3e} ({len(backbone_params)} tensors), '
-                f'other_lr={base_lr:.3e} ({len(other_params)} tensors).'
-            )
+                desc.append(f'other_lr={base_lr:.3e} ({len(other_params)} tensors)')
+            if frozen_count > 0:
+                desc.append(f'frozen={frozen_count} tensors')
+            logger.info('Differential LR: ' + ', '.join(desc) + '.')
             self.optimizer_g = self.get_optimizer(optim_type, param_groups, lr=base_lr, **optim_cfg)
         self.optimizers.append(self.optimizer_g)
 
