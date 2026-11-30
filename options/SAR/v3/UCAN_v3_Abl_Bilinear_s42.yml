@@ -87,7 +87,7 @@ network_g:
       use_proto_bank: true
       num_protos: 64
       use_bilinear_fallback: true
-  train_frame_chunk_size: 3
+  train_frame_chunk_size: 2
   eval_frame_batch_size: 1
 
 path:

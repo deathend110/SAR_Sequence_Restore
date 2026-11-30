@@ -86,7 +86,7 @@ network_g:
       use_diff_attn: true
       use_proto_bank: false
       num_protos: 64
-  train_frame_chunk_size: 3
+  train_frame_chunk_size: 2
   eval_frame_batch_size: 1
 
 path:

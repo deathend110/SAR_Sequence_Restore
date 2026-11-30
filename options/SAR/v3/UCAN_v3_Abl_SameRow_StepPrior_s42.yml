@@ -88,7 +88,7 @@ network_g:
       use_proto_bank: true
       num_protos: 64
       same_row_only: true
-  train_frame_chunk_size: 3
+  train_frame_chunk_size: 2
   eval_frame_batch_size: 1
 
 path:

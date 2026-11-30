@@ -24,6 +24,8 @@ def run_smoke(opt_path: Path, out_json: Path, num_train_iters: int = 10, num_eva
     if not torch.cuda.is_available():
         raise RuntimeError('Phase 0 BF16 smoke test requires an available CUDA GPU.')
     device = torch.device('cuda:0')
+    torch.cuda.set_device(device)
+    torch.cuda.init()
     torch.cuda.empty_cache()
     torch.cuda.reset_peak_memory_stats(device)
 
@@ -47,6 +49,8 @@ def run_smoke(opt_path: Path, out_json: Path, num_train_iters: int = 10, num_eva
         'log': str(tmp_root),
     })
 
+    run_opt['datasets']['train']['phase'] = 'train'
+    run_opt['datasets']['val']['phase'] = 'val'
     train_set = build_dataset(run_opt['datasets']['train'])
     val_set = build_dataset(run_opt['datasets']['val'])
     train_loader = DataLoader(train_set, batch_size=2, shuffle=False, num_workers=2, pin_memory=True)
