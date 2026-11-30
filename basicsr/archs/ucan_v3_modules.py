@@ -512,13 +512,25 @@ class _StripCrossFrameBlock(nn.Module):
 
 
 class OrthoSepSpectralMod(nn.Module):
-    """距离向 (f_y) 与方位向 (f_x) 正交可分离二维频谱调制（严格独立于高度 H=128/512）。"""
+    """距离向 (f_y) 与方位向 (f_x) 正交可分离二维频谱调制（严格独立于高度 H=128/512）。
 
-    def __init__(self, in_ch: int = 48, cond_dim: int = 99, freq_bins_y: int = 8, freq_bins_x: int = 8):
+    v3.1 可选 spatial_aperture_gate=True：在保持全局 rfft2 无边界振铃优势的同时，
+    根据逐列合成孔径先验 p_ap 预测通道-列级空间门控，避免混合帧中 L 区频谱补偿误伤同帧 H 列。
+    """
+
+    def __init__(
+        self,
+        in_ch: int = 48,
+        cond_dim: int = 99,
+        freq_bins_y: int = 8,
+        freq_bins_x: int = 8,
+        spatial_aperture_gate: bool = False,
+    ):
         super().__init__()
         self.in_ch = int(in_ch)
         self.freq_bins_y = int(freq_bins_y)
         self.freq_bins_x = int(freq_bins_x)
+        self.spatial_aperture_gate = bool(spatial_aperture_gate)
         self.cond_mlp = nn.Sequential(
             nn.Linear(cond_dim, 16, bias=True),
             nn.GELU(),
@@ -526,11 +538,19 @@ class OrthoSepSpectralMod(nn.Module):
         )
         # 零初始化 1x1 出口投射保证 iter 0 严格恒等且 iter 1 即具非零梯度
         self.spec_out = nn.Conv2d(self.in_ch, self.in_ch, kernel_size=1, bias=False)
+        if self.spatial_aperture_gate:
+            # 基于 3 通道孔径先验预测列级空间门控，抑制纯 H 列不必要的频域扰动
+            self.col_gate_proj = nn.Linear(3, self.in_ch, bias=True)
+        else:
+            self.col_gate_proj = None
         self._basis_y_cache: dict[tuple[int, str], torch.Tensor] = {}
         self._basis_x_cache: dict[tuple[int, str], torch.Tensor] = {}
 
     def reset_zero_init_branches(self):
         nn.init.zeros_(self.spec_out.weight)
+        if self.col_gate_proj is not None:
+            nn.init.zeros_(self.col_gate_proj.weight)
+            nn.init.zeros_(self.col_gate_proj.bias)
 
     def _get_1d_basis(self, freqs_01: torch.Tensor, num_bins: int) -> torch.Tensor:
         """构造 [num_bins, N_freq] 一维线性三角插值基底，每列权重和严格等于 1。"""
@@ -560,8 +580,13 @@ class OrthoSepSpectralMod(nn.Module):
                 self._basis_x_cache[kx] = bx
         return by, bx
 
-    def forward(self, f_rad: torch.Tensor, frame_cond: torch.Tensor) -> tuple[torch.Tensor, float]:
-        """f_rad: [B, T, C, H, W], frame_cond: [B, T, cond_dim]。"""
+    def forward(
+        self,
+        f_rad: torch.Tensor,
+        frame_cond: torch.Tensor,
+        p_ap: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor, float]:
+        """f_rad: [B, T, C, H, W], frame_cond: [B, T, cond_dim], p_ap: [B, T, 3, 1, W] 可选。"""
         bsz, t_count, ch, height, width = f_rad.shape
         raw = self.cond_mlp(frame_cond).reshape(bsz * t_count, ch, self.freq_bins_y + self.freq_bins_x).float()
         g_y_bins, g_x_bins = torch.split(raw, [self.freq_bins_y, self.freq_bins_x], dim=-1)
@@ -574,19 +599,31 @@ class OrthoSepSpectralMod(nn.Module):
         x_f32 = f_rad.reshape(bsz * t_count, ch, height, width).float()
         spec = torch.fft.rfft2(x_f32, norm='ortho')
         spec_spatial = torch.fft.irfft2(spec * m_spec, s=(height, width), norm='ortho').to(dtype=f_rad.dtype)
-        delta = self.spec_out(spec_spatial)
-        out = f_rad + delta.reshape(bsz, t_count, ch, height, width)
+        delta = self.spec_out(spec_spatial).reshape(bsz, t_count, ch, height, width)
+        if self.col_gate_proj is not None and p_ap is not None:
+            # 列级孔径空间门控：L 列 (1-q_ap 大) 放行，纯 H 列抑制冗余频域改写
+            p_col = p_ap.squeeze(3).permute(0, 1, 3, 2).to(dtype=f_rad.dtype)  # [B, T, W, 3]
+            q_col = p_ap[:, :, 0:1, :, :].float()  # [B, T, 1, 1, W]
+            col_logits = self.col_gate_proj(p_col).float().permute(0, 1, 3, 2).unsqueeze(3)  # [B, T, C, 1, W]
+            col_gate = torch.sigmoid(col_logits + 2.0 * (1.0 - q_col) - 0.8).to(dtype=delta.dtype)
+            delta = delta * col_gate
+        out = f_rad + delta
         rms = float(delta.detach().float().square().mean().sqrt().item())
         return out, rms
 
 
 class OverlapConsensusGate(nn.Module):
-    """同地面条带 s=t+k 跨视角质量加权共识门控（DWConv3x3 + 零初始化残差投射）。"""
+    """同地面条带 s=t+k 跨视角质量加权共识门控（DWConv3x3 + 零初始化残差投射）。
 
-    def __init__(self, in_ch: int = 48, grid_w: int = 4):
+    v3.1 可选 mask_single_view=True：当某条带无其他可见重叠帧（如 s=0/11 或 isolate_f4）时，
+    显式置零残差，杜绝 dw_conv/gate_conv 偏置向单视角区域注入常数伪信号。
+    """
+
+    def __init__(self, in_ch: int = 48, grid_w: int = 4, mask_single_view: bool = False):
         super().__init__()
         self.in_ch = int(in_ch)
         self.grid_w = int(grid_w)
+        self.mask_single_view = bool(mask_single_view)
         self.score_mlp = nn.Sequential(
             nn.Linear(self.in_ch + 3, 16, bias=True),
             nn.GELU(),
@@ -640,6 +677,10 @@ class OverlapConsensusGate(nn.Module):
         diff = (agg_flat - strips_flat).reshape(bsz * n_tok, ch, height, w_strip)
         gated = F.gelu(self.dw_conv(diff)) * torch.sigmoid(self.gate_conv(diff))
         delta_strips = self.out_proj(gated).reshape(bsz, t_count, self.grid_w, ch, height, w_strip)
+        if self.mask_single_view:
+            # 仅存在 >=2 个可见同地面视角时启用重叠共识，单视角区域严格零增量
+            has_multi = (allow.sum(dim=-1) > 1).reshape(bsz, t_count, self.grid_w, 1, 1, 1).to(dtype=delta_strips.dtype)
+            delta_strips = delta_strips * has_multi
         delta_u = delta_strips.permute(0, 1, 3, 4, 2, 5).reshape(bsz, t_count, ch, height, width)
         return u + delta_u
 
@@ -662,6 +703,8 @@ class AperturePhysicsCalibrator(nn.Module):
         aperture_length: float = 600.0,
         causal_mode: str = 'full',
         use_step_prior_linear_film: bool = False,
+        spectral_aperture_gate: bool = False,
+        mask_single_view_overlap: bool = False,
     ):
         super().__init__()
         self.in_ch = int(in_ch)
@@ -713,8 +756,17 @@ class AperturePhysicsCalibrator(nn.Module):
             cond_dim=self.strip_dim + 3,
             freq_bins_y=freq_bins_y,
             freq_bins_x=freq_bins_x,
+            spatial_aperture_gate=spectral_aperture_gate,
         )
-        self.overlap_gate = OverlapConsensusGate(in_ch=self.in_ch, grid_w=self.grid_w) if enable_overlap_gate else None
+        self.overlap_gate = (
+            OverlapConsensusGate(
+                in_ch=self.in_ch,
+                grid_w=self.grid_w,
+                mask_single_view=mask_single_view_overlap,
+            )
+            if enable_overlap_gate
+            else None
+        )
 
         self._init_weights()
         self.reset_zero_init_branches()
@@ -845,7 +897,7 @@ class AperturePhysicsCalibrator(nn.Module):
 
         # 4. 距离-方位正交可分离频谱调制
         frame_cond = torch.cat([delta_z.mean(dim=2), ap_strip.mean(dim=2).to(delta_z.dtype)], dim=-1)
-        f_spec, spec_rms = self.spectral_mod(f_rad, frame_cond)
+        f_spec, spec_rms = self.spectral_mod(f_rad, frame_cond, p_ap=p_ap)
 
         # 5. 重叠区物理共识门控
         if self.overlap_gate is not None:
@@ -874,7 +926,12 @@ class AperturePhysicsCalibrator(nn.Module):
 
 
 class _FineDiffCrossAttn(nn.Module):
-    """精细小波子带低温度双 Softmax 差分交叉注意力（DiffTransformer, ICLR 2025 Oral）。"""
+    """精细小波子带低温度双 Softmax 差分交叉注意力（DiffTransformer, ICLR 2025 Oral）。
+
+    v3.1 可选 differentiable_routing=True：将粗路由余弦相似度 coarse_bias 通过可学习正增益
+    softplus(route_logit_scale) 注入主信号注意力 logits，通过 Softmax 零和竞争把重建误差梯度
+    直接反传至粗路由投影层（coarse_key_ln / coarse_key_proj），根除死梯度与表征坍缩。
+    """
 
     def __init__(
         self,
@@ -883,6 +940,7 @@ class _FineDiffCrossAttn(nn.Module):
         attn_temperature: float = 0.35,
         use_diff_attn: bool = True,
         ffn_ratio: float = 1.5,
+        differentiable_routing: bool = False,
     ):
         super().__init__()
         if dim % (num_heads * 2) != 0:
@@ -893,6 +951,7 @@ class _FineDiffCrossAttn(nn.Module):
         self.sub_dim = self.head_dim // 2
         self.attn_temperature = float(attn_temperature)
         self.use_diff_attn = bool(use_diff_attn)
+        self.differentiable_routing = bool(differentiable_routing)
 
         self.ln_q = nn.LayerNorm(self.dim)
         self.ln_kv = nn.LayerNorm(self.dim)
@@ -902,6 +961,11 @@ class _FineDiffCrossAttn(nn.Module):
         self.o_proj = nn.Linear(self.dim, self.dim, bias=True)
         self.head_norm = nn.LayerNorm(self.head_dim)
         self.lambda_diff = nn.Parameter(torch.full((self.num_heads,), 0.5))
+        if self.differentiable_routing:
+            # softplus(0.5413) ≈ 1.0，保证粗路由偏置初始具有健康且正的排序增益
+            self.route_logit_scale = nn.Parameter(torch.full((self.num_heads,), 0.5413))
+        else:
+            self.route_logit_scale = None
 
         self.ln_ffn = nn.LayerNorm(self.dim)
         hidden = int(round(self.dim * ffn_ratio))
@@ -911,13 +975,33 @@ class _FineDiffCrossAttn(nn.Module):
             nn.Linear(hidden, self.dim, bias=True),
         )
 
-    def forward(self, q_in: torch.Tensor, kv_in: torch.Tensor) -> torch.Tensor:
-        """q_in: [Nq, Lq, D], kv_in: [Nq, Lk, D] -> 返回 [Nq, Lq, D]。"""
+    def forward(
+        self,
+        q_in: torch.Tensor,
+        kv_in: torch.Tensor,
+        coarse_bias: torch.Tensor | None = None,
+        kv_valid_mask: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        """q_in: [Nq, Lq, D], kv_in: [Nq, Lk, D], coarse_bias: [Nq, Lk] 可选 -> 返回 [Nq, Lq, D]。"""
         nq, lq, _ = q_in.shape
         lk = kv_in.shape[1]
         qn = self.ln_q(q_in)
         kvn = self.ln_kv(kv_in)
         v = self.v_proj(kvn).reshape(nq, lk, self.num_heads, self.head_dim).permute(0, 2, 1, 3)
+
+        route_bias_4d = None
+        if self.route_logit_scale is not None and coarse_bias is not None:
+            rg = F.softplus(self.route_logit_scale.float()).view(1, self.num_heads, 1, 1)
+            route_bias_4d = rg * coarse_bias.float().view(nq, 1, 1, lk)
+
+        invalid_4d = None
+        if kv_valid_mask is not None and not kv_valid_mask.all():
+            # 若某一行全无效（理论上由外层兜底），保留第 0 个防 softmax 产出 NaN
+            safe_valid = kv_valid_mask.clone()
+            empty_rows = ~safe_valid.any(dim=1)
+            if empty_rows.any():
+                safe_valid[empty_rows, 0] = True
+            invalid_4d = (~safe_valid).view(nq, 1, 1, lk)
 
         if self.use_diff_attn:
             q_pair = self.q_proj(qn).reshape(nq, lq, self.num_heads, 2, self.sub_dim)
@@ -925,15 +1009,27 @@ class _FineDiffCrossAttn(nn.Module):
             q1, q2 = q_pair[:, :, :, 0].permute(0, 2, 1, 3), q_pair[:, :, :, 1].permute(0, 2, 1, 3)
             k1, k2 = k_pair[:, :, :, 0].permute(0, 2, 1, 3), k_pair[:, :, :, 1].permute(0, 2, 1, 3)
             scale = 1.0 / (self.attn_temperature * (self.sub_dim ** 0.5))
-            a1 = torch.softmax(torch.matmul(q1.float(), k1.float().transpose(-2, -1)) * scale, dim=-1)
-            a2 = torch.softmax(torch.matmul(q2.float(), k2.float().transpose(-2, -1)) * scale, dim=-1)
+            logits1 = torch.matmul(q1.float(), k1.float().transpose(-2, -1)) * scale
+            logits2 = torch.matmul(q2.float(), k2.float().transpose(-2, -1)) * scale
+            if route_bias_4d is not None:
+                logits1 = logits1 + route_bias_4d
+            if invalid_4d is not None:
+                logits1 = logits1.masked_fill(invalid_4d, float('-inf'))
+                logits2 = logits2.masked_fill(invalid_4d, float('-inf'))
+            a1 = torch.softmax(logits1, dim=-1)
+            a2 = torch.softmax(logits2, dim=-1)
             lam = self.lambda_diff.float().clamp(0.0, 1.5).view(1, self.num_heads, 1, 1)
             attn = (a1 - lam * a2).to(dtype=v.dtype)
         else:
             q = self.q_proj(qn).reshape(nq, lq, self.num_heads, self.head_dim).permute(0, 2, 1, 3)
             k = self.k_proj(kvn).reshape(nq, lk, self.num_heads, self.head_dim).permute(0, 2, 1, 3)
             scale = 1.0 / (self.attn_temperature * (self.head_dim ** 0.5))
-            attn = torch.softmax(torch.matmul(q.float(), k.float().transpose(-2, -1)) * scale, dim=-1).to(dtype=v.dtype)
+            logits = torch.matmul(q.float(), k.float().transpose(-2, -1)) * scale
+            if route_bias_4d is not None:
+                logits = logits + route_bias_4d
+            if invalid_4d is not None:
+                logits = logits.masked_fill(invalid_4d, float('-inf'))
+            attn = torch.softmax(logits, dim=-1).to(dtype=v.dtype)
 
         head_out = torch.matmul(attn, v).permute(0, 2, 1, 3)  # [Nq, Lq, H, head_dim]
         head_out = self.head_norm(head_out).reshape(nq, lq, self.dim)
@@ -996,7 +1092,13 @@ class ScatteringPrimitiveBank(nn.Module):
 class WaveletDiffSparseRetriever(nn.Module):
     """Stage 2 (M3): 无损小波全 2D 粗到细差分检索与物理散射原语库（WDSR-HLR）。
 
-    同时支持 Phase 2 反证消融开关：
+    同时支持 v3.1 升级开关（默认 False 保持与 v3.0 检查点 100% 向后兼容）：
+    - differentiable_routing=True：将粗路由余弦相似度注入细粒度注意力 logits，赋予 coarse_key_proj 非坍缩梯度；
+    - dedup_ground_hbank=True：按物理地面粗块坐标去重 H-Bank（立减 ~49% 冗余副本）并屏蔽同地面自检索；
+    - decoupled_proto_gate=True：将散射原语库残差门控与 H-Bank 存在性解耦，根除 isolate_f4 下 OOD 幅度爆炸；
+    - peak_preserving_fine=True：小波精细降采样加入分组步长卷积残差，重构端 DWConv 改为残差直通，保留 1-2px 尖峰。
+
+    以及 Phase 2 反证消融开关：
     - use_bilinear_fallback=True：将 2D Haar DWT/iDWT 退回 8x8 stride-8 Conv + 3x Bilinear Upsample；
     - same_row_only=True：将全 2D 跨行 Top-K 限制回同一水平粗行。
     """
@@ -1020,6 +1122,10 @@ class WaveletDiffSparseRetriever(nn.Module):
         same_row_only: bool = False,
         use_bilinear_fallback: bool = False,
         query_chunk_size: int = 2048,
+        differentiable_routing: bool = False,
+        dedup_ground_hbank: bool = False,
+        decoupled_proto_gate: bool = False,
+        peak_preserving_fine: bool = False,
     ):
         super().__init__()
         self.in_ch = int(in_ch)
@@ -1041,12 +1147,28 @@ class WaveletDiffSparseRetriever(nn.Module):
         self.same_row_only = bool(same_row_only)
         self.use_bilinear_fallback = bool(use_bilinear_fallback)
         self.query_chunk_size = int(query_chunk_size)
+        self.differentiable_routing = bool(differentiable_routing)
+        self.dedup_ground_hbank = bool(dedup_ground_hbank)
+        self.decoupled_proto_gate = bool(decoupled_proto_gate)
+        self.peak_preserving_fine = bool(peak_preserving_fine)
 
         # 1. 小波分解入口或 Phase 2 Bilinear 反证退化入口
         if not self.use_bilinear_fallback:
             self.subband_in = nn.Conv2d(self.in_ch * 4, self.subband_dim, kernel_size=1, bias=True)
             self.coarse_key_ln = nn.LayerNorm(self.in_ch * 3)
             self.coarse_key_proj = nn.Linear(self.in_ch * 3, 48, bias=True)
+            if self.peak_preserving_fine and self.fine_pool_size > 1:
+                g_down = 4 if self.subband_dim % 4 == 0 else 1
+                self.fine_peak_down = nn.Conv2d(
+                    self.subband_dim,
+                    self.subband_dim,
+                    kernel_size=self.fine_pool_size,
+                    stride=self.fine_pool_size,
+                    groups=g_down,
+                    bias=False,
+                )
+            else:
+                self.fine_peak_down = None
         else:
             # 反证对照组：8x8 步长卷积下采样替代无损 2D Haar DWT
             self.bilinear_stem = nn.Sequential(
@@ -1058,6 +1180,7 @@ class WaveletDiffSparseRetriever(nn.Module):
             )
             self.coarse_key_ln = nn.LayerNorm(self.subband_dim)
             self.coarse_key_proj = nn.Linear(self.subband_dim, 48, bias=True)
+            self.fine_peak_down = None
 
         # 2. 分支 A：精细子带双路差分交叉注意力（2 层增强检索深度，总参数严格在预算内）
         self.diff_cross_layers = nn.ModuleList([
@@ -1067,6 +1190,7 @@ class WaveletDiffSparseRetriever(nn.Module):
                 attn_temperature=self.attn_temperature,
                 use_diff_attn=self.use_diff_attn,
                 ffn_ratio=1.5,
+                differentiable_routing=self.differentiable_routing,
             )
             for _ in range(2)
         ])
@@ -1082,10 +1206,16 @@ class WaveletDiffSparseRetriever(nn.Module):
             )
             self.src_gate_w = nn.Parameter(torch.tensor(4.0))
             self.src_gate_b = nn.Parameter(torch.tensor(-1.5))
+            if self.decoupled_proto_gate:
+                # 独立有界门控：sigmoid(-1.5) ≈ 0.18，确保 isolate_f4 (nh=0) 时不发生 13x 幅度突增
+                self.proto_scale_logit = nn.Parameter(torch.tensor(-1.5))
+            else:
+                self.proto_scale_logit = None
         else:
             self.proto_bank = None
             self.src_gate_w = None
             self.src_gate_b = None
+            self.proto_scale_logit = None
 
         # 4. 无损子像素 + 2D iDWT 重构头（或 Phase 2 Bilinear 反证上采样头）
         if not self.use_bilinear_fallback:
@@ -1133,6 +1263,10 @@ class WaveletDiffSparseRetriever(nn.Module):
                     nn.init.ones_(m.weight)
                 if m.bias is not None:
                     nn.init.zeros_(m.bias)
+        if self.fine_peak_down is not None:
+            # 温和缩放保峰残差支路初值，既不破坏 avg_pool2d 统计分布又保证首步高频尖峰可读
+            with torch.no_grad():
+                self.fine_peak_down.weight.mul_(0.1)
         if self.proto_bank is not None:
             nn.init.orthogonal_(self.proto_bank.protos)
 
@@ -1140,6 +1274,34 @@ class WaveletDiffSparseRetriever(nn.Module):
         nn.init.zeros_(self.gate_conv.weight)
         nn.init.zeros_(self.gate_conv.bias)
         nn.init.zeros_(self.exit_proj.weight)
+
+    @staticmethod
+    def _dedup_h_col_mask(
+        is_h_col: torch.Tensor,
+        q_col: torch.Tensor,
+        fids_1b: torch.Tensor,
+        g_col_mat: torch.Tensor,
+    ) -> torch.Tensor:
+        """按物理地面粗块列去重 H-Bank：同一物理地面列仅保留所属帧孔径质量最高的唯一代表帧。
+
+        Args:
+            is_h_col: [T, bw] bool（已叠加屏蔽与因果可见性）
+            q_col: [T, bw] float32
+            fids_1b: [T] long（已按物理帧号升序排列）
+            g_col_mat: [T, bw] long（物理全局地面列索引）
+        Returns:
+            keep_col: [T, bw] bool
+        """
+        if not is_h_col.any():
+            return is_h_col
+        total_g_cols = max(1, int(g_col_mat.max().item()) + 1)
+        q_frame_mean = q_col.mean(dim=1, keepdim=True)
+        # 不同帧 fid 严格互异，微偏置 -1e-5 * fid 在保持“端帧质量优先”的同时彻底消除浮点并列
+        prio = q_frame_mean + 1e-3 * q_col - 1e-5 * fids_1b.float().unsqueeze(1)
+        prio_valid = torch.where(is_h_col, prio, torch.full_like(prio, -1e9))
+        max_prio = torch.full((total_g_cols,), -1e9, device=is_h_col.device, dtype=torch.float32)
+        max_prio.scatter_reduce_(0, g_col_mat.reshape(-1), prio_valid.reshape(-1), reduce='amax', include_self=True)
+        return is_h_col & (prio_valid >= (max_prio[g_col_mat] - 1e-12))
 
     def _retrieve_for_queries(
         self,
@@ -1149,6 +1311,8 @@ class WaveletDiffSparseRetriever(nn.Module):
         h_keys: torch.Tensor,
         h_fine: torch.Tensor,
         h_rows: torch.Tensor,
+        q_gids: torch.Tensor | None = None,
+        h_gids: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, float]:
         """对一批查询块执行分块 Top-K 路由、双路差分注意力与散射原语自适应融合。
 
@@ -1159,6 +1323,8 @@ class WaveletDiffSparseRetriever(nn.Module):
             h_keys: [Nh, d_r] (L2 normalized, may have Nh==0)
             h_fine: [Nh, Lf, D2]
             h_rows: [Nh] long
+            q_gids: [Nq] long 可选（物理地面粗块唯一 ID，用于屏蔽同地面自检索）
+            h_gids: [Nh] long 可选
         Returns:
             delta_fine: [Nq, Lf, D2]
             alpha_mean: float
@@ -1175,18 +1341,31 @@ class WaveletDiffSparseRetriever(nn.Module):
             qk = q_keys[s_idx:e_idx]
             qf = q_fine[s_idx:e_idx]
             qr = q_rows[s_idx:e_idx]
+            qg = q_gids[s_idx:e_idx] if q_gids is not None else None
             c_n = e_idx - s_idx
 
             if nh > 0:
                 sim = torch.matmul(qk.float(), h_keys.float().transpose(0, 1))  # [c_n, Nh]
+                valid_cand = None
                 if self.same_row_only:
-                    row_match = qr.unsqueeze(1) == h_rows.unsqueeze(0)
-                    has_row = row_match.any(dim=1)
-                    sim = sim.masked_fill(~row_match, -1e4)
-                    k_eff = min(self.top_k_blocks, int(row_match.sum(dim=1).max().item()) if has_row.any() else 1)
-                    k_eff = max(1, min(k_eff, nh))
+                    valid_cand = qr.unsqueeze(1) == h_rows.unsqueeze(0)
+                if self.dedup_ground_hbank and qg is not None and h_gids is not None:
+                    not_self = qg.unsqueeze(1) != h_gids.unsqueeze(0)
+                    cand_no_self = not_self if valid_cand is None else (valid_cand & not_self)
+                    # 仅当某查询块存在至少 1 个非同地面候选时剔除自身，防止极端情况下全屏蔽
+                    has_other = cand_no_self.any(dim=1, keepdim=True)
+                    if valid_cand is None:
+                        valid_cand = torch.where(has_other, cand_no_self, torch.ones_like(cand_no_self))
+                    else:
+                        valid_cand = torch.where(has_other, cand_no_self, valid_cand)
+
+                if valid_cand is not None:
+                    has_valid = valid_cand.any(dim=1)
+                    sim = sim.masked_fill(~valid_cand, -1e4)
+                    max_valid = int(valid_cand.sum(dim=1).max().item()) if has_valid.any() else 1
+                    k_eff = max(1, min(self.top_k_blocks, max_valid, nh))
                 else:
-                    has_row = None
+                    has_valid = None
                     k_eff = min(self.top_k_blocks, nh)
 
                 top_vals, top_idx = torch.topk(sim, k=k_eff, dim=-1, largest=True, sorted=True)
@@ -1194,27 +1373,48 @@ class WaveletDiffSparseRetriever(nn.Module):
                 # 提取选中 H 块的精细子带 Token: [c_n, k_eff * Lf, D2]
                 kv_f = h_fine[top_idx].reshape(c_n, k_eff * lf, d2)
 
+                if self.differentiable_routing:
+                    top_valid_blk = top_vals > -1e3
+                    coarse_bias = top_vals.clamp(-1.0, 1.0).repeat_interleave(lf, dim=1)  # [c_n, k_eff * Lf]
+                    kv_valid_mask = top_valid_blk.repeat_interleave(lf, dim=1) if not top_valid_blk.all() else None
+                else:
+                    coarse_bias = None
+                    kv_valid_mask = None
+
                 h_out = qf
                 for layer in self.diff_cross_layers:
-                    h_out = layer(h_out, kv_f)
+                    h_out = layer(h_out, kv_f, coarse_bias=coarse_bias, kv_valid_mask=kv_valid_mask)
                 delta_h = h_out - qf
-                if has_row is not None and not has_row.all():
-                    delta_h = delta_h * has_row.to(delta_h.dtype).view(c_n, 1, 1)
+                if has_valid is not None and not has_valid.all():
+                    delta_h = delta_h * has_valid.to(delta_h.dtype).view(c_n, 1, 1)
             else:
                 delta_h = torch.zeros_like(qf)
                 s_max = None
+                has_valid = None
 
             if self.proto_bank is not None:
                 delta_proto = self.proto_bank(qf) - qf
-                if nh > 0 and s_max is not None:
-                    alpha = torch.sigmoid(self.src_gate_w.float() * s_max + self.src_gate_b.float()).to(dtype=qf.dtype)
-                    if self.same_row_only and has_row is not None and not has_row.all():
-                        alpha = alpha * has_row.to(alpha.dtype)
-                    alpha_sums += float(alpha.detach().float().sum().item())
-                    a_view = alpha.view(c_n, 1, 1)
-                    delta_c = a_view * delta_h + (1.0 - a_view) * delta_proto
+                if self.decoupled_proto_gate and self.proto_scale_logit is not None:
+                    beta_p = torch.sigmoid(self.proto_scale_logit.float()).to(dtype=qf.dtype)
+                    if nh > 0 and s_max is not None:
+                        alpha = torch.sigmoid(self.src_gate_w.float() * s_max + self.src_gate_b.float()).to(dtype=qf.dtype)
+                        if has_valid is not None and not has_valid.all():
+                            alpha = alpha * has_valid.to(alpha.dtype)
+                        alpha_sums += float(alpha.detach().float().sum().item())
+                        delta_c = alpha.view(c_n, 1, 1) * delta_h + beta_p * delta_proto
+                    else:
+                        # 无外部 H 块（如 isolate_f4）时原语库幅度保持与训练期完全一致的 beta_p
+                        delta_c = beta_p * delta_proto
                 else:
-                    delta_c = delta_proto
+                    if nh > 0 and s_max is not None:
+                        alpha = torch.sigmoid(self.src_gate_w.float() * s_max + self.src_gate_b.float()).to(dtype=qf.dtype)
+                        if has_valid is not None and not has_valid.all():
+                            alpha = alpha * has_valid.to(alpha.dtype)
+                        alpha_sums += float(alpha.detach().float().sum().item())
+                        a_view = alpha.view(c_n, 1, 1)
+                        delta_c = a_view * delta_h + (1.0 - a_view) * delta_proto
+                    else:
+                        delta_c = delta_proto
             else:
                 if nh > 0:
                     alpha_sums += float(c_n)
@@ -1276,6 +1476,8 @@ class WaveletDiffSparseRetriever(nn.Module):
 
             # 精细子带 Token：[B, T, bh*bw, fg*fg, D2]
             x_fine = F.avg_pool2d(xw, kernel_size=fp, stride=fp)  # [BT, D2, bh*fg, bw*fg]
+            if self.fine_peak_down is not None:
+                x_fine = x_fine + self.fine_peak_down(xw)
             fine_tokens = (
                 x_fine.reshape(bsz, t_count, self.subband_dim, bh, fg, bw, fg)
                 .permute(0, 1, 3, 5, 4, 6, 2)
@@ -1297,21 +1499,40 @@ class WaveletDiffSparseRetriever(nn.Module):
         q_cols = F.adaptive_avg_pool1d(q_ord.reshape(bsz * t_count, 1, width), bw).reshape(bsz, t_count, 1, bw)
         q_blk = q_cols.expand(bsz, t_count, bh, bw).reshape(bsz, t_count, bh * bw)
         row_ids_1f = torch.arange(bh, device=device, dtype=torch.long).unsqueeze(1).expand(bh, bw).reshape(bh * bw)
+        col_ids_1d = torch.arange(bw, device=device, dtype=torch.long)
+        step_bw = max(1, bw // 4)
 
         delta_batch_list = []
         alpha_acc = []
+        hbank_tok_acc = []
         for b_idx in range(bsz):
-            is_h = q_blk[b_idx] >= self.h_quality_threshold  # [T, N_blk]
+            q_col_2d = q_cols[b_idx, :, 0, :].float()  # [T, bw]
+            is_h_col_base = q_col_2d >= self.h_quality_threshold
             if masked_ord is not None:
-                is_h = is_h & (~masked_ord[b_idx].unsqueeze(-1))
+                is_h_col_base = is_h_col_base & (~masked_ord[b_idx].unsqueeze(-1))
             is_q = q_blk[b_idx] < self.query_quality_max  # [T, N_blk]
 
+            if self.dedup_ground_hbank:
+                g_col_mat = fids_ord[b_idx].unsqueeze(1) * step_bw + col_ids_1d.unsqueeze(0)  # [T, bw]
+                g_col_stride = max(1, int(g_col_mat.max().item()) + 1)
+                row_grid = torch.arange(bh, device=device, dtype=torch.long).view(1, bh, 1)
+                g_blk_ids = (row_grid * g_col_stride + g_col_mat.unsqueeze(1)).reshape(t_count, bh * bw)
+            else:
+                g_col_mat = None
+                g_blk_ids = None
+
             if self.causal_mode == 'full':
-                # 双向模式：全序列可见高纯度 H 块共享同一 H-Bank
-                h_flat_mask = is_h.reshape(-1)
+                # 双向模式：全序列可见高纯度 H 块共享同一 H-Bank（v3.1 按物理地面列去重）
+                if self.dedup_ground_hbank and g_col_mat is not None:
+                    h_col_eff = self._dedup_h_col_mask(is_h_col_base, q_col_2d, fids_ord[b_idx], g_col_mat)
+                else:
+                    h_col_eff = is_h_col_base
+                h_flat_mask = h_col_eff.unsqueeze(1).expand(t_count, bh, bw).reshape(-1)
                 h_keys = coarse_keys[b_idx].reshape(-1, 48)[h_flat_mask]
                 h_fine = fine_tokens[b_idx].reshape(-1, lf, self.subband_dim)[h_flat_mask]
                 h_rows = row_ids_1f.unsqueeze(0).expand(t_count, -1).reshape(-1)[h_flat_mask]
+                h_gids = g_blk_ids.reshape(-1)[h_flat_mask] if g_blk_ids is not None else None
+                hbank_tok_acc.append(int(h_keys.shape[0]))
 
                 q_flat_mask = is_q.reshape(-1)
                 delta_flat = fine_tokens.new_zeros((t_count * bh * bw, lf, self.subband_dim))
@@ -1319,7 +1540,10 @@ class WaveletDiffSparseRetriever(nn.Module):
                     q_keys = coarse_keys[b_idx].reshape(-1, 48)[q_flat_mask]
                     q_fine = fine_tokens[b_idx].reshape(-1, lf, self.subband_dim)[q_flat_mask]
                     q_rows = row_ids_1f.unsqueeze(0).expand(t_count, -1).reshape(-1)[q_flat_mask]
-                    d_q, a_mean = self._retrieve_for_queries(q_keys, q_fine, q_rows, h_keys, h_fine, h_rows)
+                    q_gids = g_blk_ids.reshape(-1)[q_flat_mask] if g_blk_ids is not None else None
+                    d_q, a_mean = self._retrieve_for_queries(
+                        q_keys, q_fine, q_rows, h_keys, h_fine, h_rows, q_gids=q_gids, h_gids=h_gids
+                    )
                     delta_flat = delta_flat.index_copy(0, torch.nonzero(q_flat_mask, as_tuple=False).squeeze(1), d_q)
                     alpha_acc.append(a_mean)
                 delta_batch_list.append(delta_flat.reshape(t_count, bh * bw, lf, self.subband_dim))
@@ -1332,15 +1556,25 @@ class WaveletDiffSparseRetriever(nn.Module):
                     if q_mask_t.any():
                         fid_cur = fids_ord[b_idx, t_pos]
                         vis_frames = fids_ord[b_idx] <= fid_cur
-                        h_mask_t = (is_h & vis_frames.unsqueeze(-1)).reshape(-1)
+                        h_col_vis = is_h_col_base & vis_frames.unsqueeze(-1)
+                        if self.dedup_ground_hbank and g_col_mat is not None:
+                            h_col_eff = self._dedup_h_col_mask(h_col_vis, q_col_2d, fids_ord[b_idx], g_col_mat)
+                        else:
+                            h_col_eff = h_col_vis
+                        h_mask_t = h_col_eff.unsqueeze(1).expand(t_count, bh, bw).reshape(-1)
                         h_keys = coarse_keys[b_idx].reshape(-1, 48)[h_mask_t]
                         h_fine = fine_tokens[b_idx].reshape(-1, lf, self.subband_dim)[h_mask_t]
                         h_rows = row_ids_1f.unsqueeze(0).expand(t_count, -1).reshape(-1)[h_mask_t]
+                        h_gids = g_blk_ids.reshape(-1)[h_mask_t] if g_blk_ids is not None else None
+                        hbank_tok_acc.append(int(h_keys.shape[0]))
 
                         q_keys = coarse_keys[b_idx, t_pos][q_mask_t]
                         q_fine = fine_tokens[b_idx, t_pos][q_mask_t]
                         q_rows = row_ids_1f[q_mask_t]
-                        d_q, a_mean = self._retrieve_for_queries(q_keys, q_fine, q_rows, h_keys, h_fine, h_rows)
+                        q_gids = g_blk_ids[t_pos][q_mask_t] if g_blk_ids is not None else None
+                        d_q, a_mean = self._retrieve_for_queries(
+                            q_keys, q_fine, q_rows, h_keys, h_fine, h_rows, q_gids=q_gids, h_gids=h_gids
+                        )
                         delta_t = delta_t.index_copy(0, torch.nonzero(q_mask_t, as_tuple=False).squeeze(1), d_q)
                         alpha_acc.append(a_mean)
                     delta_t_list.append(delta_t)
@@ -1356,7 +1590,11 @@ class WaveletDiffSparseRetriever(nn.Module):
                 .reshape(bsz * t_count, self.subband_dim, bh * fg, bw * fg)
             )
             up_w = self.ps_up(self.ps_proj(delta_grid))  # [BT, C, Hw, Ww]
-            up_w = F.gelu(self.recon_dw(self.recon_gn(up_w)))
+            if self.peak_preserving_fine:
+                # 残差 DWConv：防止 3x3 卷积与 GELU 平滑抹掉 PixelShuffle 还原的 1-2px 强散射尖峰
+                up_w = up_w + F.gelu(self.recon_dw(self.recon_gn(up_w)))
+            else:
+                up_w = F.gelu(self.recon_dw(self.recon_gn(up_w)))
             dw_4 = self.subband_out(up_w)
             d_ll, d_lh, d_hl, d_hh = torch.chunk(dw_4, 4, dim=1)
             recon_flat = haar_idwt2d(d_ll, d_lh, d_hl, d_hh)
@@ -1388,4 +1626,15 @@ class WaveletDiffSparseRetriever(nn.Module):
             tele['v3_s2_h_gate_mean'] = float(g_det[h_mask].mean().item()) if h_mask.any() else 0.0
             lam_vals = [float(l.lambda_diff.detach().float().clamp(0.0, 1.5).mean().item()) for l in self.diff_cross_layers]
             tele['v3_diff_lambda'] = float(sum(lam_vals) / len(lam_vals))
+            if self.differentiable_routing:
+                rg_vals = [
+                    float(F.softplus(l.route_logit_scale.detach().float()).mean().item())
+                    for l in self.diff_cross_layers
+                    if l.route_logit_scale is not None
+                ]
+                tele['v3_s2_route_gain'] = float(sum(rg_vals) / len(rg_vals)) if rg_vals else 0.0
+            if self.dedup_ground_hbank and hbank_tok_acc:
+                tele['v3_s2_hbank_tokens'] = float(sum(hbank_tok_acc) / len(hbank_tok_acc))
+            if self.decoupled_proto_gate and self.proto_scale_logit is not None:
+                tele['v3_s2_proto_scale'] = float(torch.sigmoid(self.proto_scale_logit.detach().float()).item())
         return out_seq, tele

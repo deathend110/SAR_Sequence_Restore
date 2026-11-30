@@ -349,6 +349,9 @@ def evaluate_sequence_model(
             'v3_s2_h_gate_mean': [],
             'v3_rope_mix': [],
             'v3_diff_lambda': [],
+            'v3_s2_route_gain': [],
+            'v3_s2_hbank_tokens': [],
+            'v3_s2_proto_scale': [],
         }
         q_layer_moments = {}  # layer_idx -> [cnt, d_sum, d_sq, c_sum, c_sq]
         permute_equiv_max_diff = None
@@ -739,6 +742,9 @@ def evaluate_sequence_model(
                 'v3_s2_h_gate_mean',
                 'v3_rope_mix',
                 'v3_diff_lambda',
+                'v3_s2_route_gain',
+                'v3_s2_hbank_tokens',
+                'v3_s2_proto_scale',
             ):
                 if merged_scalar_tele[hlr_k]:
                     telemetry_stats[f'{hlr_k}_mean'] = float(np.mean(merged_scalar_tele[hlr_k]))
