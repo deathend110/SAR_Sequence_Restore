@@ -1,0 +1,117 @@
+{
+  "opt": "options/SAR/v3_1/UCAN_v3_1_E2_WDSR_s42.yml",
+  "gpu_name": "NVIDIA GeForce RTX 4090",
+  "total_params": 1062439,
+  "trainable_params": 378622,
+  "num_train_iters": 10,
+  "train_total_sec": 44.548,
+  "train_sec_per_iter": 4.455,
+  "train_peak_allocated_gib": 10.981,
+  "train_peak_reserved_gib": 12.773,
+  "num_eval_seqs": 2,
+  "eval_shapes": [
+    [
+      1,
+      9,
+      1,
+      512,
+      512
+    ],
+    [
+      1,
+      9,
+      1,
+      512,
+      512
+    ]
+  ],
+  "eval_sec_per_seq": 3.853,
+  "eval_peak_allocated_gib": 9.391,
+  "eval_peak_reserved_gib": 10.832,
+  "loss_history": [
+    {
+      "iter": 1,
+      "l_pix": 0.055620722472667694,
+      "l_mse": 0.010266311466693878,
+      "l_dir_overlap": 0.0002985901082865894
+    },
+    {
+      "iter": 2,
+      "l_pix": 0.051657721400260925,
+      "l_mse": 0.00909362081438303,
+      "l_dir_overlap": 0.0003412275982555002
+    },
+    {
+      "iter": 3,
+      "l_pix": 0.07208770513534546,
+      "l_mse": 0.01852414757013321,
+      "l_dir_overlap": 0.0004140282981097698
+    },
+    {
+      "iter": 4,
+      "l_pix": 0.051390692591667175,
+      "l_mse": 0.008748184889554977,
+      "l_dir_overlap": 0.00021124270278960466
+    },
+    {
+      "iter": 5,
+      "l_pix": 0.04286916181445122,
+      "l_mse": 0.00643446808680892,
+      "l_dir_overlap": 0.0003159789484925568
+    },
+    {
+      "iter": 6,
+      "l_pix": 0.03609035909175873,
+      "l_mse": 0.004361080005764961,
+      "l_dir_overlap": 0.00022318738047033548
+    },
+    {
+      "iter": 7,
+      "l_pix": 0.04178259149193764,
+      "l_mse": 0.005924650002270937,
+      "l_dir_overlap": 0.00026505172718316317
+    },
+    {
+      "iter": 8,
+      "l_pix": 0.047592129558324814,
+      "l_mse": 0.007520189043134451,
+      "l_dir_overlap": 0.00020407074771355838
+    },
+    {
+      "iter": 9,
+      "l_pix": 0.045401450246572495,
+      "l_mse": 0.0067700888030231,
+      "l_dir_overlap": 0.000224057977902703
+    },
+    {
+      "iter": 10,
+      "l_pix": 0.04678669199347496,
+      "l_mse": 0.007307888008654118,
+      "l_dir_overlap": 0.00021853110229130834
+    }
+  ],
+  "eval_telemetry": [
+    {
+      "v3_s1_histo_rms": 4.16141701862216e-05,
+      "v3_s1_spec_rms": 7.029823609627783e-05,
+      "v3_s2_wavelet_rms": 0.00011006244312739,
+      "v3_s2_hbank_weight_mean": 1.0,
+      "v3_s2_l_gate_mean": 0.6356940269470215,
+      "v3_s2_h_gate_mean": 0.24842682480812073,
+      "v3_diff_lambda": 0.5000000596046448,
+      "v3_s2_route_gain": 0.9999842643737793,
+      "v3_s2_hbank_tokens": 5760.0
+    },
+    {
+      "v3_s1_histo_rms": 4.1911313019227237e-05,
+      "v3_s1_spec_rms": 7.313596142921597e-05,
+      "v3_s2_wavelet_rms": 0.00011092881322838366,
+      "v3_s2_hbank_weight_mean": 1.0,
+      "v3_s2_l_gate_mean": 0.6356945037841797,
+      "v3_s2_h_gate_mean": 0.24842698872089386,
+      "v3_diff_lambda": 0.5000000596046448,
+      "v3_s2_route_gain": 0.9999842643737793,
+      "v3_s2_hbank_tokens": 5760.0
+    }
+  ]
+}
