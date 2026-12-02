@@ -1,0 +1,72 @@
+# UCAN-v3.1 Phase 4 (Track A 零样本泛化评估): 使用主研发域(qh2p5_ql1p5)训练的 V31_E2_WDSR 权重直接评估大对比度数据集 qh4_ql2 (ΔQ=2.0)
+name: eval_v31_e2_wdsr_qh4_ql2
+
+datasets:
+  test:
+    name: sar_test_qh4_ql2
+    dataroot_lq: /data/cjz/SAR_Transformer/dataset_range_2dsft/range_2d_sft_qh4_ql2_sm1_fr1p3_fa0p5_phi0_lp0p99_hp99p9_roi600_eb64/LQ
+    dataroot_gt: /data/cjz/SAR_Transformer/dataset_range_2dsft/range_2d_sft_qh4_ql2_sm1_fr1p3_fa0p5_phi0_lp0p99_hp99p9_roi600_eb64/GT
+    split_file: docs/UCAN_exp1/splits/scene_split_v1/test.txt
+
+network_g:
+  type: UCANSequence
+  backbone_opt:
+    type: UCAN
+    upscale: 1
+    in_chans: 1
+    img_size: 128
+    embed_dim: 48
+    window_size: 16
+    img_range: 1.0
+    mlp_ratio: 1.0
+    conv_depth: 5
+    share: [N, F, N, F]
+    mhsa_num_heads: 2
+    dfl_num_heads: 1
+    use_checkpoint: false
+    upsampler: null
+    resi_connection: 1conv
+    lksa_gate_gamma: 4.0
+  token_opt: null
+  hlr_opt: null
+  v3_opt:
+    enabled: true
+    freeze_encoder_forever: true
+    causal_mode: full
+    aperture_length: 600.0
+    dec_adapt_opt:
+      enabled: false
+      tune_tail_conv: false
+    stage1_opt:
+      enabled: true
+      strip_dim: 96
+      num_heads: 4
+      num_layers: 2
+      num_intensity_bins: 6
+      freq_bins_y: 8
+      freq_bins_x: 8
+      enable_overlap_gate: true
+      spectral_aperture_gate: true
+      mask_single_view_overlap: true
+    stage2_opt:
+      enabled: true
+      subband_dim: 96
+      num_heads: 4
+      coarse_block_size: 4
+      fine_pool_size: 2
+      top_k_blocks: 6
+      h_quality_threshold: 0.75
+      query_quality_max: 0.92
+      attn_temperature: 0.50
+      use_diff_attn: true
+      use_proto_bank: false
+      num_protos: 64
+      differentiable_routing: true
+      dedup_ground_hbank: true
+      decoupled_proto_gate: true
+      peak_preserving_fine: true
+  train_frame_chunk_size: 2
+  eval_frame_batch_size: 1
+
+path:
+  param_key_g: params_ema
