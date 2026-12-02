@@ -1,4 +1,4 @@
-# UCAN-v3.1 Phase 3 (L_PeakValley): L_base + 温和 LDLArtifactPeakLoss(0.008) + VValleyEquilibriumLoss(0.10, mse)
+# UCAN-v3.1 Phase 3 (L_PeakValley): L_base + 温和 LDLArtifactPeakLoss(0.005，经@200红线降权) + VValleyEquilibriumLoss(0.10, mse)
 name: ucan_seq_v31_l_peakvalley_s42
 model_type: UCANSequenceModel
 scale: 1
@@ -134,7 +134,7 @@ train:
       aperture_length: 600.0
     - type: LDLArtifactPeakLoss
       log_key: l_ldl_peak
-      loss_weight: 0.008
+      loss_weight: 0.005
     - type: VValleyEquilibriumLoss
       log_key: l_valley_eq
       loss_weight: 0.10
