@@ -35,6 +35,11 @@ version.py
 # ignored files with suffix
 *.html
 *.png
+*.PNG
+*.pdf
+*.PDF
+*.fig
+*.FIG
 *.jpeg
 *.jpg
 *.gif
