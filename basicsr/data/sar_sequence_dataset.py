@@ -77,6 +77,9 @@ class SARSequenceDataset(data.Dataset):
         self.grid_h = int(opt.get('grid_h', 4))
         self.grid_w = int(opt.get('grid_w', 4))
         self.deterministic_crop_seed = opt.get('deterministic_crop_seed')
+        self.enable_sar_flip_aug = bool(opt.get('enable_sar_flip_aug', False))
+        self.enable_range_flip = bool(opt.get('enable_range_flip', False))
+        self.return_aperture_prior = bool(opt.get('return_aperture_prior', False))
         self.epoch = 0
 
         root_lq = Path(opt['dataroot_lq'])
@@ -165,9 +168,27 @@ class SARSequenceDataset(data.Dataset):
 
         lq_seq = torch.stack(lq_frames, dim=0)  # [9, 1, H, 512]
         gt_seq = torch.stack(gt_frames, dim=0)  # [9, 1, H, 512]
+
+        # 可选物理对称翻转增强（默认 false，零侵入既有配置）
+        if self.phase == 'train' and (self.enable_sar_flip_aug or self.enable_range_flip):
+            if self.deterministic_crop_seed is not None:
+                aug_seed = (
+                    int(self.deterministic_crop_seed) * 1000033 + self.epoch * 1013 + index * 17 + 7
+                ) & 0xFFFFFFFFFFFFFFFF
+                rng = random.Random(aug_seed)
+            else:
+                rng = random
+            if self.enable_sar_flip_aug and rng.random() < 0.5:
+                # 方位向水平镜像 + 同步帧倒序 (F_t <-> F_{8-t})，严格保持重叠对齐与孔径对称
+                lq_seq = lq_seq.flip(dims=[0, -1]).contiguous()
+                gt_seq = gt_seq.flip(dims=[0, -1]).contiguous()
+            if self.enable_range_flip and rng.random() < 0.5:
+                lq_seq = lq_seq.flip(dims=[-2]).contiguous()
+                gt_seq = gt_seq.flip(dims=[-2]).contiguous()
+
         source_group = sequence_name.split('_rstart_')[0]
 
-        return {
+        item = {
             'lq_seq': lq_seq,
             'gt_seq': gt_seq,
             'token_quality': self.base_token_quality.clone(),
@@ -179,6 +200,13 @@ class SARSequenceDataset(data.Dataset):
             'lq_paths': lq_paths,
             'gt_paths': gt_paths,
         }
+        if self.return_aperture_prior:
+            from basicsr.losses.sar_loss import compute_synthetic_aperture_quality
+
+            item['q_ap'] = compute_synthetic_aperture_quality(
+                self.base_frame_ids.unsqueeze(0), width=512
+            ).squeeze(0)
+        return item
 
     def __len__(self):
         return len(self.sequences)

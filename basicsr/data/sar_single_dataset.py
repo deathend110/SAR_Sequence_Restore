@@ -1,6 +1,7 @@
 import random
 from pathlib import Path
 
+import torch
 import torch.utils.data as data
 import cv2
 import numpy as np
@@ -20,10 +21,31 @@ class SARSingleDataset(data.Dataset):
     def __init__(self, opt):
         super().__init__()
         self.opt = opt
+        self.enable_sar_flip_aug = bool(opt.get('enable_sar_flip_aug', False))
+        self.enable_range_flip = bool(opt.get('enable_range_flip', False))
+        self.return_aperture_prior = bool(opt.get('return_aperture_prior', False))
+        self.crop_height = opt.get('crop_height')
+        self.crop_width = opt.get('crop_width')
+
         if opt['phase'] == 'train':
-            self.patch_size = opt['gt_size']
-            if type(self.patch_size) is not int or not 1 <= self.patch_size <= 512:
-                raise ValueError('gt_size must be an integer between 1 and 512.')
+            if self.crop_height is not None or self.crop_width is not None:
+                self.crop_height = int(self.crop_height if self.crop_height is not None else 512)
+                self.crop_width = int(self.crop_width if self.crop_width is not None else 512)
+                if not (1 <= self.crop_height <= 512 and 1 <= self.crop_width <= 512):
+                    raise ValueError(
+                        f'crop_height and crop_width must be in [1, 512], got ({self.crop_height}, {self.crop_width}).'
+                    )
+                self.patch_size = None
+            else:
+                self.patch_size = opt['gt_size']
+                if type(self.patch_size) is not int or not 1 <= self.patch_size <= 512:
+                    raise ValueError('gt_size must be an integer between 1 and 512.')
+            if self.enable_sar_flip_aug:
+                eff_w = self.crop_width if self.crop_width is not None else self.patch_size
+                if eff_w != 512:
+                    raise ValueError(
+                        f'enable_sar_flip_aug requires full-width 512px input to preserve q_ap alignment, got width={eff_w}.'
+                    )
 
         root_L = Path(opt['dataroot_lq'])
         root_H = Path(opt['dataroot_gt'])
@@ -77,14 +99,30 @@ class SARSingleDataset(data.Dataset):
                 raise ValueError(f'Expected image shape (512, 512), got {img.shape}: {path}')
 
         if self.opt['phase'] == 'train':
-            # LQ/GT 共用裁剪坐标，不做翻转或旋转，以保留 SAR 轴向。
-            top = random.randint(0, 512 - self.patch_size)
-            left = random.randint(0, 512 - self.patch_size)
-            img_L = img_L[top:top + self.patch_size, left:left + self.patch_size]
-            img_H = img_H[top:top + self.patch_size, left:left + self.patch_size]
+            if self.crop_height is not None and self.crop_width is not None:
+                top = random.randint(0, 512 - self.crop_height)
+                left = random.randint(0, 512 - self.crop_width)
+                img_L = img_L[top:top + self.crop_height, left:left + self.crop_width]
+                img_H = img_H[top:top + self.crop_height, left:left + self.crop_width]
+            else:
+                # LQ/GT 共用裁剪坐标，默认不做翻转或旋转，以保留 SAR 轴向。
+                top = random.randint(0, 512 - self.patch_size)
+                left = random.randint(0, 512 - self.patch_size)
+                img_L = img_L[top:top + self.patch_size, left:left + self.patch_size]
+                img_H = img_H[top:top + self.patch_size, left:left + self.patch_size]
 
-        # metadata 用于测试时按 sequence 和帧序重组结果，不参与网络输入。
-        return {
+            # 可选 2x 方位向水平镜像（仅全宽 512 启用，同步将 frame_idx 映射为 8 - frame_idx）
+            if self.enable_sar_flip_aug and random.random() < 0.5:
+                img_L = img_L[:, ::-1]
+                img_H = img_H[:, ::-1]
+                frame_idx = 8 - frame_idx
+            # 可选距离向垂直翻转（默认关闭，需经 Step 0 实证放行）
+            if self.enable_range_flip and random.random() < 0.5:
+                img_L = img_L[::-1, :]
+                img_H = img_H[::-1, :]
+
+        # metadata 用于测试时按 sequence 和帧序重组结果，默认行为保持完全不变。
+        item = {
             'lq': img2tensor(np.ascontiguousarray(img_L[:, :, None]), bgr2rgb=False).div_(255),
             'gt': img2tensor(np.ascontiguousarray(img_H[:, :, None]), bgr2rgb=False).div_(255),
             'lq_path': L_path,
@@ -92,6 +130,12 @@ class SARSingleDataset(data.Dataset):
             'sequence_name': sequence_name,
             'frame_idx': frame_idx,
         }
+        if self.return_aperture_prior:
+            from basicsr.losses.sar_loss import compute_synthetic_aperture_quality
+
+            fid_t = torch.tensor([[frame_idx]], dtype=torch.long)
+            item['q_ap'] = compute_synthetic_aperture_quality(fid_t, width=img_L.shape[1]).squeeze(0).squeeze(0)
+        return item
 
     def __len__(self):
         return len(self.samples)

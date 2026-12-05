@@ -1,0 +1,304 @@
+{
+  "stage1_512x512_bs4_ckpt12": {
+    "opt": "options/SAR/v5/APStat_v5_Step1_ArmA_512x512_s42.yml",
+    "gpu_name": "NVIDIA GeForce RTX 4090",
+    "total_params": 3325534,
+    "trainable_params": 3325534,
+    "batch_size_per_gpu": 4,
+    "grad_accum_steps": 1,
+    "ckpt_levels": [
+      1,
+      2
+    ],
+    "num_iters": 10,
+    "train_total_sec": 12.211,
+    "train_sec_per_iter": 1.221,
+    "train_peak_allocated_gib": 7.405,
+    "train_peak_reserved_gib": 7.666,
+    "under_18gib_limit": true,
+    "loss_history": [
+      {
+        "iter": 1,
+        "l_pix": 0.07889214903116226,
+        "l_mse": 0.019849298521876335,
+        "l_swt": 0.00018237446784041822
+      },
+      {
+        "iter": 2,
+        "l_pix": 0.08198918402194977,
+        "l_mse": 0.021428022533655167,
+        "l_swt": 0.00018774415366351604
+      },
+      {
+        "iter": 3,
+        "l_pix": 0.07543181627988815,
+        "l_mse": 0.018111322075128555,
+        "l_swt": 0.00017773194122128189
+      },
+      {
+        "iter": 4,
+        "l_pix": 0.08526383340358734,
+        "l_mse": 0.023325910791754723,
+        "l_swt": 0.00019490253180265427
+      },
+      {
+        "iter": 5,
+        "l_pix": 0.07477715611457825,
+        "l_mse": 0.017798248678445816,
+        "l_swt": 0.00017363898223266006
+      },
+      {
+        "iter": 6,
+        "l_pix": 0.07959508150815964,
+        "l_mse": 0.020478397607803345,
+        "l_swt": 0.00018855350208468735
+      },
+      {
+        "iter": 7,
+        "l_pix": 0.06588567048311234,
+        "l_mse": 0.014005389995872974,
+        "l_swt": 0.00016711502394173294
+      },
+      {
+        "iter": 8,
+        "l_pix": 0.0684378370642662,
+        "l_mse": 0.015205795876681805,
+        "l_swt": 0.00017193534586112946
+      },
+      {
+        "iter": 9,
+        "l_pix": 0.09038000553846359,
+        "l_mse": 0.02902914769947529,
+        "l_swt": 0.00019373999384697527
+      },
+      {
+        "iter": 10,
+        "l_pix": 0.07500768452882767,
+        "l_mse": 0.02044072560966015,
+        "l_swt": 0.00017875527555588633
+      }
+    ]
+  },
+  "stage2_9x512x512_bs1_ga2_ckpt14": {
+    "opt": "options/SAR/v5/APStat_v5_Step4_S1SceneStat_s42.yml",
+    "gpu_name": "NVIDIA GeForce RTX 4090",
+    "total_params": 3394372,
+    "trainable_params": 3394372,
+    "batch_size_per_gpu": 1,
+    "grad_accum_steps": 2,
+    "ckpt_levels": [
+      1,
+      2,
+      3,
+      4
+    ],
+    "num_iters": 10,
+    "train_total_sec": 25.661,
+    "train_sec_per_iter": 2.566,
+    "train_peak_allocated_gib": 9.535,
+    "train_peak_reserved_gib": 10.027,
+    "under_18gib_limit": true,
+    "loss_history": [
+      {
+        "iter": 1,
+        "l_pix": 0.09231812506914139,
+        "l_mse": 0.025823380798101425,
+        "l_swt": 0.0001798538287403062,
+        "l_dir_overlap": 0.0003558318130671978
+      },
+      {
+        "iter": 2,
+        "l_pix": 0.09020846337080002,
+        "l_mse": 0.02498593181371689,
+        "l_swt": 0.00018040198483504355,
+        "l_dir_overlap": 0.00036241216002963483
+      },
+      {
+        "iter": 3,
+        "l_pix": 0.08617668598890305,
+        "l_mse": 0.02338257059454918,
+        "l_swt": 0.00017580226995050907,
+        "l_dir_overlap": 0.00035944432602263987
+      },
+      {
+        "iter": 4,
+        "l_pix": 0.09335160255432129,
+        "l_mse": 0.028545251116156578,
+        "l_swt": 0.0001782578619895503,
+        "l_dir_overlap": 0.0003637857735157013
+      },
+      {
+        "iter": 5,
+        "l_pix": 0.09899193048477173,
+        "l_mse": 0.03290439024567604,
+        "l_swt": 0.00019012884877156466,
+        "l_dir_overlap": 0.00036361359525471926
+      },
+      {
+        "iter": 6,
+        "l_pix": 0.1007957011461258,
+        "l_mse": 0.03207934647798538,
+        "l_swt": 0.00019021560729015619,
+        "l_dir_overlap": 0.0003593282017391175
+      },
+      {
+        "iter": 7,
+        "l_pix": 0.08966168016195297,
+        "l_mse": 0.025031201541423798,
+        "l_swt": 0.00017979004769586027,
+        "l_dir_overlap": 0.00035384026705287397
+      },
+      {
+        "iter": 8,
+        "l_pix": 0.07944485545158386,
+        "l_mse": 0.01971425674855709,
+        "l_swt": 0.00017461049719713628,
+        "l_dir_overlap": 0.0003632924926932901
+      },
+      {
+        "iter": 9,
+        "l_pix": 0.07032123953104019,
+        "l_mse": 0.015728553757071495,
+        "l_swt": 0.0001706404727883637,
+        "l_dir_overlap": 0.0003634181630332023
+      },
+      {
+        "iter": 10,
+        "l_pix": 0.06289108097553253,
+        "l_mse": 0.012528222054243088,
+        "l_swt": 0.000165441888384521,
+        "l_dir_overlap": 0.00036500123678706586
+      }
+    ],
+    "eval_fp32_shapes": [
+      [
+        1,
+        9,
+        1,
+        512,
+        512
+      ],
+      [
+        1,
+        9,
+        1,
+        512,
+        512
+      ]
+    ],
+    "eval_fp32_sec_per_seq": 0.85,
+    "eval_fp32_peak_allocated_gib": 4.972,
+    "eval_fp32_peak_reserved_gib": 5.84,
+    "eval_telemetry": [
+      {
+        "v5_pcross_rms": 0.0001257940602954477,
+        "v5_h_pool_cols_mean": 86.44444274902344,
+        "v5_has_ext_ratio": 1.0,
+        "v5_head_histo_rms": 1.4003197748024832e-06,
+        "v5_head_spec_rms": 2.060684437310556e-06,
+        "v5_res_gate_mean": 0.9835751056671143
+      },
+      {
+        "v5_pcross_rms": 0.00012579454050865024,
+        "v5_h_pool_cols_mean": 86.44444274902344,
+        "v5_has_ext_ratio": 1.0,
+        "v5_head_histo_rms": 1.4060976809560088e-06,
+        "v5_head_spec_rms": 2.063985448330641e-06,
+        "v5_res_gate_mean": 0.9835751056671143
+      }
+    ]
+  },
+  "stage2_dict_9x512x512_bs1_ga2_ckpt14": {
+    "opt": "options/SAR/v5/APStat_v5_Step5_S2Dict_s42.yml",
+    "gpu_name": "NVIDIA GeForce RTX 4090",
+    "total_params": 3449924,
+    "trainable_params": 3449924,
+    "batch_size_per_gpu": 1,
+    "grad_accum_steps": 2,
+    "ckpt_levels": [
+      1,
+      2,
+      3,
+      4
+    ],
+    "num_iters": 4,
+    "train_total_sec": 10.933,
+    "train_sec_per_iter": 2.733,
+    "train_peak_allocated_gib": 9.732,
+    "train_peak_reserved_gib": 10.283,
+    "under_18gib_limit": true,
+    "loss_history": [
+      {
+        "iter": 1,
+        "l_pix": 0.09825897216796875,
+        "l_mse": 0.029010487720370293,
+        "l_swt": 0.00017769826808944345,
+        "l_dir_overlap": 0.00040854254621081054
+      },
+      {
+        "iter": 2,
+        "l_pix": 0.09787223488092422,
+        "l_mse": 0.029297014698386192,
+        "l_swt": 0.00017850063159130514,
+        "l_dir_overlap": 0.00041641853749752045
+      },
+      {
+        "iter": 3,
+        "l_pix": 0.09183617681264877,
+        "l_mse": 0.026196420192718506,
+        "l_swt": 0.00017352223221678287,
+        "l_dir_overlap": 0.0004152140754740685
+      },
+      {
+        "iter": 4,
+        "l_pix": 0.09691935777664185,
+        "l_mse": 0.03028782270848751,
+        "l_swt": 0.0001756403798935935,
+        "l_dir_overlap": 0.00039956902037374675
+      }
+    ],
+    "eval_fp32_shapes": [
+      [
+        1,
+        9,
+        1,
+        512,
+        512
+      ],
+      [
+        1,
+        9,
+        1,
+        512,
+        512
+      ]
+    ],
+    "eval_fp32_sec_per_seq": 0.712,
+    "eval_fp32_peak_allocated_gib": 4.973,
+    "eval_fp32_peak_reserved_gib": 5.998,
+    "eval_telemetry": [
+      {
+        "v5_pcross_rms": 6.407374257832998e-06,
+        "v5_h_pool_cols_mean": 86.44444274902344,
+        "v5_has_ext_ratio": 1.0,
+        "v5_slot_eff_rank": 3.650770902633667,
+        "v5_slot_max_cos": 0.9935305118560791,
+        "v5_slot_delta_rms": 7.466214356099954e-06,
+        "v5_head_histo_rms": 2.918008874530642e-07,
+        "v5_head_spec_rms": 2.607468729820539e-07,
+        "v5_res_gate_mean": 0.9835749864578247
+      },
+      {
+        "v5_pcross_rms": 6.431976999010658e-06,
+        "v5_h_pool_cols_mean": 86.44444274902344,
+        "v5_has_ext_ratio": 1.0,
+        "v5_slot_eff_rank": 3.6438820362091064,
+        "v5_slot_max_cos": 0.9935659766197205,
+        "v5_slot_delta_rms": 7.501083928218577e-06,
+        "v5_head_histo_rms": 2.962871690215252e-07,
+        "v5_head_spec_rms": 2.611878926472855e-07,
+        "v5_res_gate_mean": 0.9835749864578247
+      }
+    ]
+  }
+}
