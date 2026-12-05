@@ -1,0 +1,149 @@
+{
+  "meta": {
+    "opt": "options/SAR/train_ucan_a_init_scene_v1.yml",
+    "checkpoint": "experiments/ucan_a_init_scene_v1/models/net_g_best_psnr.pth",
+    "split_file": "docs/UCAN_exp1/splits/scene_split_v1/test.txt",
+    "num_sequences": 484,
+    "world_size": 2,
+    "elapsed_sec": 5268.67
+  },
+  "oracle_f4": {
+    "base_f4": {
+      "f4_psnr": 23.48185349747909,
+      "delta_vs_base_f4": 0.0,
+      "f4_ssim": 0.7473127336963159
+    },
+    "oracle1_gt_affine": {
+      "f4_psnr": 24.022483385833812,
+      "delta_vs_base_f4": 0.5406298883547223,
+      "f4_ssim": 0.7547882918366817
+    },
+    "oracle2_radial16_wiener_standalone": {
+      "f4_psnr": 23.61976521502296,
+      "delta_vs_base_f4": 0.13791171754386866,
+      "f4_ssim": null
+    },
+    "oracle2_radial16_amp_match_standalone": {
+      "f4_psnr": 23.306505655935254,
+      "delta_vs_base_f4": -0.17534784154383587,
+      "f4_ssim": null
+    },
+    "oracle1_plus_radial16_wiener": {
+      "f4_psnr": 24.03097668469407,
+      "delta_vs_base_f4": 0.5491231872149811,
+      "f4_ssim": 0.752555167749991
+    },
+    "oracle1_plus_radial16_amp_match": {
+      "f4_psnr": 23.68974290517182,
+      "delta_vs_base_f4": 0.20788940769272912,
+      "f4_ssim": null
+    },
+    "oracle1_plus_radial64_wiener": {
+      "f4_psnr": 24.03387005288381,
+      "delta_vs_base_f4": 0.5520165554047196,
+      "f4_ssim": null
+    },
+    "oracle1_plus_2d_8x8_wiener": {
+      "f4_psnr": 24.03300100613661,
+      "delta_vs_base_f4": 0.5511475086575217,
+      "f4_ssim": null
+    },
+    "oracle3_zero_train_moment_match_f08": {
+      "f4_psnr": 22.88408924419272,
+      "delta_vs_base_f4": -0.5977642532863712,
+      "f4_ssim": 0.7423314709839182
+    },
+    "oracle3_cv_ridge_f08_to_f4_affine": {
+      "f4_psnr": 23.632437974330774,
+      "delta_vs_base_f4": 0.15058447685168375,
+      "f4_ssim": 0.7505257134316475,
+      "corr_a": 0.5594737722618152,
+      "corr_b": 0.3845068234368955
+    },
+    "oracle3_cv_ridge_f4_only_affine": {
+      "f4_psnr": 23.53230682344379,
+      "delta_vs_base_f4": 0.05045332596469976,
+      "delta_f08_over_f4only": 0.10013115088698399
+    },
+    "gt_affine_param_stats": {
+      "a_mean": 1.0121554146061498,
+      "a_std": 0.09888272781827723,
+      "b_mean": 0.00042945405489015276,
+      "b_std": 0.0026272743576284015
+    }
+  },
+  "flip_consistency": {
+    "orig": {
+      "nine_frame_psnr": 23.784616940681136,
+      "nine_frame_ssim": 0.7681185237085972,
+      "delta_nine_frame_psnr": 0.0,
+      "f4_psnr": 23.48185349747909,
+      "f4_ssim": 0.7473127336963159,
+      "delta_f4_psnr": 0.0,
+      "f08_mean_psnr": 24.075164144365274,
+      "delta_f08_psnr": 0.0,
+      "f0_f8_psnr": [
+        24.13092005745757,
+        23.986340864718215,
+        23.73641899223845,
+        23.55660995965697,
+        23.48185349747909,
+        23.52133763235159,
+        23.714584110301484,
+        23.914079120653877,
+        24.01940823127298
+      ]
+    },
+    "hflip_rev": {
+      "nine_frame_psnr": 23.74668146761346,
+      "nine_frame_ssim": 0.7677321999532455,
+      "delta_nine_frame_psnr": -0.03793547306767664,
+      "f4_psnr": 23.436115069990983,
+      "f4_ssim": 0.746719667249963,
+      "delta_f4_psnr": -0.04573842748810719,
+      "f08_mean_psnr": 24.05026786560928,
+      "delta_f08_psnr": -0.024896278755996093,
+      "f0_f8_psnr": [
+        24.106881571303266,
+        23.95112476677736,
+        23.69265094660698,
+        23.498653919431266,
+        23.436115069990983,
+        23.48169367654484,
+        23.67083108194208,
+        23.88852801600908,
+        23.993654159915287
+      ]
+    },
+    "vflip": {
+      "nine_frame_psnr": 23.741502954978483,
+      "nine_frame_ssim": 0.7666067398559422,
+      "delta_nine_frame_psnr": -0.04311398570265368,
+      "f4_psnr": 23.425426937661022,
+      "f4_ssim": 0.7454751843316266,
+      "delta_f4_psnr": -0.056426559818067545,
+      "f08_mean_psnr": 24.050551074478506,
+      "delta_f08_psnr": -0.024613069886768812,
+      "f0_f8_psnr": [
+        24.104440553484185,
+        23.94412953187615,
+        23.68440148037399,
+        23.491188590896996,
+        23.425426937661022,
+        23.47377259589307,
+        23.665375424549374,
+        23.888129884598726,
+        23.99666159547283
+      ]
+    }
+  },
+  "decisions": {
+    "oracle_affine_plus_radial16_wiener_gain_db": 0.5491231872149811,
+    "skip_step5_dict": false,
+    "vflip_drop_nine_frame_db": 0.04311398570265368,
+    "vflip_drop_f4_db": 0.056426559818067545,
+    "vflip_max_drop_db": 0.056426559818067545,
+    "enable_range_flip": false,
+    "aug_policy": "2x (horizontal azimuth mirror + frame reverse only)"
+  }
+}
