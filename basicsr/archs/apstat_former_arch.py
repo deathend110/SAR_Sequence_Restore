@@ -718,7 +718,12 @@ class APStatFormer(nn.Module):
             self.latent_post, lat_pre, self._make_dec_cond(p_ap_4, p_scene_flat, width // 8, feat_dtype), level=4
         )
 
-        d3_in = self.skip3(self.up4_3(lat_post), e3, p_ap_3)
+        def _run_skip(skip_mod: nn.Module, f_u: torch.Tensor, f_e: torch.Tensor, p_a: torch.Tensor, lvl: int) -> torch.Tensor:
+            if self.training and torch.is_grad_enabled() and (lvl in self.ckpt_levels):
+                return grad_checkpoint(skip_mod, f_u, f_e, p_a, use_reentrant=False)
+            return skip_mod(f_u, f_e, p_a)
+
+        d3_in = _run_skip(self.skip3, self.up4_3(lat_post), e3, p_ap_3, 3)
         if self.slot_dict is not None and slots is not None and has_h_slot is not None:
             d3_seq = d3_in.reshape(bsz, t_count, self.channels[2], height // 4, width // 4)
             p_ap_3_seq = p_ap_3.reshape(bsz, t_count, 3, 1, width // 4)
@@ -729,20 +734,29 @@ class APStatFormer(nn.Module):
             self.dec3, d3_in, self._make_dec_cond(p_ap_3, p_scene_flat, width // 4, feat_dtype), level=3
         )
 
-        d2_in = self.skip2(self.up3_2(d3), e2, p_ap_2)
+        d2_in = _run_skip(self.skip2, self.up3_2(d3), e2, p_ap_2, 2)
         d2 = self._run_blocks(
             self.dec2, d2_in, self._make_dec_cond(p_ap_2, p_scene_flat, width // 2, feat_dtype), level=2
         )
 
-        d1_in = self.skip1(self.up2_1(d2), e1, p_ap_1)
+        d1_in = _run_skip(self.skip1, self.up2_1(d2), e1, p_ap_1, 1)
         d1 = self._run_blocks(
             self.dec1, d1_in, self._make_dec_cond(p_ap_1, p_scene_flat, width, feat_dtype), level=1
         )
 
-        # 5. 轻量化频空精炼输出头（6 分箱辐射校准 + 列门控正交频谱调制）
+        # 5. 轻量化频空精炼输出头（6 分箱辐射校准 + 列门控正交频谱调制；level 1 开 checkpoint 时同步重计算省显存）
         d1_seq = d1.reshape(bsz, t_count, self.channels[0], height, width)
-        f_ref_seq, head_tele = self.output_refiner(d1_seq, p_scene=p_scene, p_ap=p_ap)
-        tele.update(head_tele)
+        if self.training and torch.is_grad_enabled() and (1 in self.ckpt_levels):
+            f_ref_seq = grad_checkpoint(
+                lambda feat_in, ps_in, pap_in: self.output_refiner(feat_in, p_scene=ps_in, p_ap=pap_in)[0],
+                d1_seq,
+                p_scene,
+                p_ap,
+                use_reentrant=False,
+            )
+        else:
+            f_ref_seq, head_tele = self.output_refiner(d1_seq, p_scene=p_scene, p_ap=p_ap)
+            tele.update(head_tele)
         f_ref = f_ref_seq.reshape(n_bt, self.channels[0], height, width)
 
         # 6. 质量自适应门控外层残差
