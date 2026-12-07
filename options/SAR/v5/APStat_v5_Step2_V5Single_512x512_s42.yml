@@ -48,7 +48,7 @@ network_g:
   ckpt_levels: [1, 2]
 
 path:
-  pretrain_network_g: experiments/sar_v5_step2_v5single_256x512_s42/models/net_g_latest.pth
+  pretrain_network_g: experiments/sar_v5_step2_v5single_256x512_s42_r64k/models/net_g_best_psnr.pth
   strict_load_g: true
   param_key_g: params_ema
   resume_state: null
@@ -61,14 +61,14 @@ train:
   amp_dtype: bf16
   grad_accum_steps: 1
   grad_clip_norm: 1.0
-  mse_loss_weight: 2.0
-  l_region_weight: 1.5
-  f4_frame_weight: 1.25
+  mse_loss_weight: 1.0
+  l_region_weight: 1.25
+  f4_frame_weight: 1.10
   aperture_length: 600.0
   optim_g:
     type: AdamW
-    lr: 4.0e-05
-    weight_decay: 1.0e-04
+    lr: 3.0e-05
+    weight_decay: 5.0e-04
     betas: [0.9, 0.99]
   scheduler:
     type: CosineAnnealingRestartLR
