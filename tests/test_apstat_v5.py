@@ -401,3 +401,17 @@ def test_10_v5_yaml_configs_build_and_legacy_dataset_defaults():
         assert train_ds.get('enable_range_flip', False) is False
         net = build_network(cfg['network_g'])
         assert sum(p.numel() for p in net.parameters()) > 3_000_000
+
+
+def test_11_zero_ap_adaln_cond_ablation():
+    """Step 6 消融开关核验：zero_ap_adaln_cond=True 保持与 S1 权重完全对齐且全参数均有梯度。"""
+    net_s1 = build_network(_tiny_cfg(use_scene_stat=True, use_ap_adaln=True, zero_ap_adaln_cond=False))
+    net_s3 = build_network(_tiny_cfg(use_scene_stat=True, use_ap_adaln=True, zero_ap_adaln_cond=True))
+    net_s3.load_state_dict(net_s1.state_dict(), strict=True)
+    batch = _make_seq_batch(bsz=1, h=32, w=64, seed=77)
+    out = net_s3(batch['lq_seq'], frame_ids=batch['frame_ids'], token_quality=batch['token_quality'])
+    assert torch.isfinite(out).all()
+    out.pow(2).mean().backward()
+    for name, p in net_s3.named_parameters():
+        assert p.grad is not None, f'Missing grad for {name} under zero_ap_adaln_cond=True'
+

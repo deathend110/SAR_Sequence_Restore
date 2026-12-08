@@ -417,6 +417,7 @@ class APStatFormer(nn.Module):
         d_scene: int = 128,
         deep_block_type: str = 'ortho_axial_rope',
         use_ap_adaln: bool = True,
+        zero_ap_adaln_cond: bool = False,
         adaln_hidden: int = 16,
         aperture_length: float = 600.0,
         use_scene_stat: bool = False,
@@ -445,6 +446,7 @@ class APStatFormer(nn.Module):
         self.d_scene = int(d_scene)
         self.deep_block_type = deep_block_type
         self.use_ap_adaln = bool(use_ap_adaln)
+        self.zero_ap_adaln_cond = bool(zero_ap_adaln_cond)
         self.aperture_length = float(aperture_length)
         self.use_scene_stat = bool(use_scene_stat)
         self.use_slot_dict = bool(use_slot_dict)
@@ -606,7 +608,11 @@ class APStatFormer(nn.Module):
         if not self.use_ap_adaln:
             return None
         # [N, 2, 1, W] -> [N, W, 2]
-        return p_ap_lvl[:, :2, 0, :].permute(0, 2, 1).to(dtype=dtype)
+        ap2 = p_ap_lvl[:, :2, 0, :].permute(0, 2, 1).to(dtype=dtype)
+        # Step 6 消融开关：清零全层 AdaLN 的孔径条件输入，仅保留 Stem 孔径注入
+        if self.zero_ap_adaln_cond:
+            ap2 = torch.zeros_like(ap2)
+        return ap2
 
     def _make_dec_cond(
         self,
@@ -620,6 +626,8 @@ class APStatFormer(nn.Module):
         if not self.use_ap_adaln:
             return ps.to(dtype=dtype)
         ap2 = p_ap_lvl[:, :2, 0, :].permute(0, 2, 1).to(dtype=dtype)
+        if self.zero_ap_adaln_cond:
+            ap2 = torch.zeros_like(ap2)
         return torch.cat([ap2, ps.to(dtype=dtype)], dim=-1)
 
     def forward(
