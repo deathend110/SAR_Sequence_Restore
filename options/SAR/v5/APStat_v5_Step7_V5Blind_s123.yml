@@ -1,0 +1,143 @@
+# APStat-Former v5.1 Step 7: V5_Blind 3-Seed 盲对照收官 — seed=123
+name: sar_v5_step7_v5blind_s123
+model_type: APStatSequenceModel
+scale: 1
+num_gpu: 2
+manual_seed: 123
+
+datasets:
+  train:
+    name: sar_seq_train
+    type: SARSequenceDataset
+    dataroot_lq: /data/cjz/SAR_Transformer/dataset_range_2dsft/range_2d_sft_qh2p5_ql1p5_s1_fr0p9_fa0p5_phi0_lp0p99_hp99p9_roi600_eb64/LQ
+    dataroot_gt: /data/cjz/SAR_Transformer/dataset_range_2dsft/range_2d_sft_qh2p5_ql1p5_s1_fr0p9_fa0p5_phi0_lp0p99_hp99p9_roi600_eb64/GT
+    split_file: docs/UCAN_exp1/splits/scene_split_v1/train.txt
+    crop_height: 512
+    deterministic_crop_seed: 123
+    enable_sar_flip_aug: true
+    enable_range_flip: false
+    return_aperture_prior: false
+    grid_h: 4
+    grid_w: 4
+    use_shuffle: true
+    num_worker_per_gpu: 4
+    batch_size_per_gpu: 1
+    dataset_enlarge_ratio: 1
+    prefetch_mode: null
+  val:
+    name: sar_seq_val
+    type: SARSequenceDataset
+    dataroot_lq: /data/cjz/SAR_Transformer/dataset_range_2dsft/range_2d_sft_qh2p5_ql1p5_s1_fr0p9_fa0p5_phi0_lp0p99_hp99p9_roi600_eb64/LQ
+    dataroot_gt: /data/cjz/SAR_Transformer/dataset_range_2dsft/range_2d_sft_qh2p5_ql1p5_s1_fr0p9_fa0p5_phi0_lp0p99_hp99p9_roi600_eb64/GT
+    split_file: docs/UCAN_exp1/splits/scene_split_v1/val.txt
+    crop_height: null
+    grid_h: 4
+    grid_w: 4
+
+network_g:
+  type: APStatFormer
+  in_chans: 1
+  channels: [32, 64, 96, 160]
+  num_blocks: [2, 3, 3, 4]
+  heads: [2, 4, 4, 8]
+  ffn_expansion: 2.0
+  d_scene: 128
+  deep_block_type: ortho_axial_rope
+  use_ap_adaln: true
+  adaln_hidden: 16
+  aperture_length: 600.0
+  use_scene_stat: true
+  scene_stat_opt:
+    strip_dim: 48
+    num_heads: 4
+    num_layers: 2
+    psd_bins: 16
+    h_stat_hidden: 32
+    h_quality_threshold: 0.75
+  use_slot_dict: false
+  causal_mode: full
+  blind_mode: true
+  ckpt_levels: [1, 2, 3, 4]
+
+path:
+  pretrain_backbone_g: experiments/sar_v5_step2_v5single_512x512_s42/models/net_g_best_psnr.pth
+  strict_load_g: true
+  param_key_g: params_ema
+  resume_state: null
+
+train:
+  total_iter: 30000
+  warmup_iter: 400
+  backbone_warmup_iters: 2000
+  freeze_backbone_iters: 0
+  ema_decay: 0.999
+  ema_warmup: true
+  amp_dtype: bf16
+  grad_accum_steps: 2
+  grad_clip_norm: 1.0
+  backbone_lr: 6.0e-05
+  mse_loss_weight: 2.0
+  l_region_weight: 1.5
+  f4_frame_weight: 1.25
+  aperture_length: 600.0
+  rand_drop_isolate_prob: 0.15
+  rand_drop_edge_prob: 0.10
+  optim_g:
+    type: AdamW
+    lr: 2.5e-04
+    weight_decay: 1.0e-04
+    betas: [0.9, 0.99]
+  scheduler:
+    type: CosineAnnealingRestartLR
+    periods: [30000]
+    restart_weights: [1]
+    eta_min: 1.0e-06
+  pixel_opt:
+    type: CharbonnierLoss
+    loss_weight: 1.0
+    reduction: mean
+    eps: 1e-09
+  extra_losses:
+    - type: SWTLoss
+      log_key: l_swt
+      loss_weight: 0.018
+      wavelet: haar
+      levels: 2
+      loss_weight_ll: 0.0
+      loss_weight_lh: 1.0
+      loss_weight_hl: 1.0
+      loss_weight_hh: 1.0
+      use_spatial_weight: true
+    - type: DirectionalOverlapLoss
+      log_key: l_dir_overlap
+      loss_weight: 0.40
+      aperture_length: 600.0
+
+val:
+  val_freq: 30000
+  val_iters: &val_pts [6000, 12000, 18000, 24000, 30000]
+  save_img: false
+  pbar: false
+  use_bf16_val: false
+  metrics:
+    psnr:
+      type: calculate_psnr
+      crop_border: 0
+      test_y_channel: false
+    ssim:
+      type: calculate_ssim
+      crop_border: 0
+      test_y_channel: false
+
+logger:
+  print_freq: 200
+  save_checkpoint_freq: 30000
+  save_checkpoint_iters: *val_pts
+  use_tb_logger: true
+  wandb:
+    project: null
+    resume_id: null
+
+dist_params:
+  backend: nccl
+  port: 29601
