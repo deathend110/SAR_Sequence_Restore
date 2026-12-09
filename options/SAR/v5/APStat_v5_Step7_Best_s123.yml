@@ -96,7 +96,7 @@ train:
     type: CharbonnierLoss
     loss_weight: 1.0
     reduction: mean
-    eps: 1e-09
+    eps: 1.0e-09
   extra_losses:
     - type: SWTLoss
       log_key: l_swt
