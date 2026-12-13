@@ -21,7 +21,7 @@ docs/report_figures/
 | 版本 | 图表目录 | 对应 HTML 汇报报告 | 生成脚本 |
 |---|---|---|---|
 | **v3.1** | `docs/report_figures/v3_1/{arch,charts,visual}/` | `docs/UCAN_exp3/SAR_Experiment_Results_Report_v3_1.html` | `scripts/generate_arch_diagrams.py`、`scripts/generate_report_figures.py`、`scripts/build_experiment_report_html.py` |
-| **v5.1** *(预留)* | `docs/report_figures/v5/{arch,charts,visual}/` | `docs/SAR_v5/SAR_Experiment_Results_Report_v5.html` *(建议路径)* | 待后续 v5 绘图脚本生成 |
+| **v5.1** | `docs/report_figures/v5/{arch,charts,visual}/` | `docs/SAR_v5/SAR_Experiment_Results_Report_v5.html` *(建议路径)* | `scripts/generate_v5_arch_diagram.py`、`scripts/generate_v5_report_figures.py`（视觉图前置：`scripts/infer_sampled_longstrips.py --only-v5`） |
 
 > 说明：
 > 1. MATLAB 生成的 v3.1 逐帧曲线图独立归档在 `docs/UCAN_exp3/figures_v3_1/`（由 `scripts/matlab_scripts/plot_v31_frame_curves.m` 生成）。
