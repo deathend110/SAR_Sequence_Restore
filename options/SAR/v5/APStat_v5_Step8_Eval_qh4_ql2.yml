@@ -1,0 +1,62 @@
+# APStat-Former v5.1 Step 8: Track A 跨采样比 (qh4_ql2, ΔQ=2.0) 零样本泛化评测配置 (APStat_v5_Best)
+name: sar_v5_step8_eval_qh4_ql2
+model_type: APStatSequenceModel
+scale: 1
+num_gpu: 2
+manual_seed: 42
+
+datasets:
+  train:
+    name: sar_seq_train_qh4_ql2
+    type: SARSequenceDataset
+    dataroot_lq: /data/cjz/SAR_Transformer/dataset_range_2dsft/range_2d_sft_qh4_ql2_sm1_fr1p3_fa0p5_phi0_lp0p99_hp99p9_roi600_eb64/LQ
+    dataroot_gt: /data/cjz/SAR_Transformer/dataset_range_2dsft/range_2d_sft_qh4_ql2_sm1_fr1p3_fa0p5_phi0_lp0p99_hp99p9_roi600_eb64/GT
+    split_file: docs/UCAN_exp1/splits/scene_split_v1/train.txt
+    crop_height: 512
+    enable_sar_flip_aug: true
+    enable_range_flip: false
+    grid_h: 4
+    grid_w: 4
+    batch_size_per_gpu: 1
+  val:
+    name: sar_seq_val_qh4_ql2
+    type: SARSequenceDataset
+    dataroot_lq: /data/cjz/SAR_Transformer/dataset_range_2dsft/range_2d_sft_qh4_ql2_sm1_fr1p3_fa0p5_phi0_lp0p99_hp99p9_roi600_eb64/LQ
+    dataroot_gt: /data/cjz/SAR_Transformer/dataset_range_2dsft/range_2d_sft_qh4_ql2_sm1_fr1p3_fa0p5_phi0_lp0p99_hp99p9_roi600_eb64/GT
+    split_file: docs/UCAN_exp1/splits/scene_split_v1/val.txt
+    crop_height: null
+    grid_h: 4
+    grid_w: 4
+
+network_g:
+  type: APStatFormer
+  in_chans: 1
+  channels: [32, 64, 96, 160]
+  num_blocks: [2, 3, 3, 4]
+  heads: [2, 4, 4, 8]
+  ffn_expansion: 2.0
+  d_scene: 128
+  deep_block_type: ortho_axial_rope
+  use_ap_adaln: true
+  adaln_hidden: 16
+  aperture_length: 600.0
+  use_scene_stat: true
+  scene_stat_opt:
+    strip_dim: 48
+    num_heads: 4
+    num_layers: 2
+    psd_bins: 16
+    h_stat_hidden: 32
+    h_quality_threshold: 0.75
+  use_slot_dict: false
+  causal_mode: full
+  blind_mode: false
+  ckpt_levels: []
+
+path:
+  strict_load_g: true
+  param_key_g: params_ema
+
+dist_params:
+  backend: nccl
+  port: 29603

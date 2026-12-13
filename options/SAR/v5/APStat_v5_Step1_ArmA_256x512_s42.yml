@@ -45,7 +45,7 @@ network_g:
   use_slot_dict: false
   causal_mode: full
   blind_mode: false
-  ckpt_levels: []
+  ckpt_levels: [1]
 
 path:
   pretrain_network_g: null
