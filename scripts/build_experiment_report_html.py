@@ -1,7 +1,7 @@
 """构建单比特 SAR 序列恢复完整实验结果单文件自包含 HTML 报告。
 
-所有图片自动从 docs/report_figures/ 读取并经优化压缩后以 Base64 内嵌，
-不依赖任何外部 CDN 或本地路径，生成单文件 docs/SAR_Experiment_Results_Report.html，
+所有图片自动从 docs/report_figures/v3_1/{arch,charts,visual}/ 读取并经优化压缩后以 Base64 内嵌，
+不依赖任何外部 CDN 或本地路径，生成单文件 docs/UCAN_exp3/SAR_Experiment_Results_Report_v3_1.html，
 双击即可离线完整打开汇报。
 """
 
@@ -15,13 +15,13 @@ from pathlib import Path
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
-FIG_DIR = ROOT / 'docs' / 'report_figures'
-OUT_HTML = ROOT / 'docs' / 'SAR_Experiment_Results_Report.html'
+FIG_DIR = ROOT / 'docs' / 'report_figures' / 'v3_1'
+OUT_HTML = ROOT / 'docs' / 'UCAN_exp3' / 'SAR_Experiment_Results_Report_v3_1.html'
 
 
-def encode_image_b64(filename: str, max_width: int = 2200, quality: int = 88) -> str:
+def encode_image_b64(rel_path: str, max_width: int = 2200, quality: int = 88) -> str:
     """将高清图表优化缩放后转为 Base64 data URI（统计图用 PNG 保持锐利文字，视觉拼图用高质 WebP/JPEG 控体积）。"""
-    path = FIG_DIR / filename
+    path = FIG_DIR / rel_path
     if not path.exists():
         raise FileNotFoundError(f'缺少图表文件: {path}')
 
@@ -31,7 +31,7 @@ def encode_image_b64(filename: str, max_width: int = 2200, quality: int = 88) ->
         im = im.resize((max_width, new_h), Image.Resampling.LANCZOS)
 
     buf = io.BytesIO()
-    if filename.startswith('fig07_'):
+    if Path(rel_path).name.startswith('fig07_'):
         # 真实灰度/热图拼图采用 WebP 高质量压缩，清晰度几乎无损且体积缩小 ~75%
         im.convert('RGB').save(buf, format='WEBP', quality=quality, method=5)
         mime = 'image/webp'
@@ -41,22 +41,26 @@ def encode_image_b64(filename: str, max_width: int = 2200, quality: int = 88) ->
         mime = 'image/png'
 
     b64 = base64.b64encode(buf.getvalue()).decode('ascii')
-    print(f'[Embed] {filename:34s} -> {len(buf.getvalue()) / 1024:6.1f} KB ({mime})')
+    print(f'[Embed] {rel_path:42s} -> {len(buf.getvalue()) / 1024:6.1f} KB ({mime})')
     return f'data:{mime};base64,{b64}'
 
 
 def build_html() -> str:
     figs = {
-        'fig01': encode_image_b64('fig01_cross_gen_overview.png', max_width=2200),
-        'fig02': encode_image_b64('fig02_framewise_evolution.png', max_width=2300),
-        'fig03': encode_image_b64('fig03_v31_ablation_overview.png', max_width=2200),
-        'fig04': encode_image_b64('fig04_causal_intervention.png', max_width=2200),
-        'fig05': encode_image_b64('fig05_generalization_and_causal.png', max_width=2300),
-        'fig06': encode_image_b64('fig06_v5_apstat_progress.png', max_width=2300),
-        'fig07_c1': encode_image_b64('fig07_visual_city1_01.png', max_width=2400, quality=90),
-        'fig07_c2': encode_image_b64('fig07_visual_city1_02.png', max_width=2400, quality=90),
-        'fig07_s1': encode_image_b64('fig07_visual_sarfig_01.png', max_width=2400, quality=90),
-        'fig07_s2': encode_image_b64('fig07_visual_sarfig_02.png', max_width=2400, quality=90),
+        'fig01': encode_image_b64('charts/fig01_cross_gen_overview.png', max_width=2200),
+        'fig02': encode_image_b64('charts/fig02_framewise_evolution.png', max_width=2300),
+        'fig03': encode_image_b64('charts/fig03_v31_ablation_overview.png', max_width=2200),
+        'fig04': encode_image_b64('charts/fig04_causal_intervention.png', max_width=2200),
+        'fig05': encode_image_b64('charts/fig05_generalization_and_causal.png', max_width=2300),
+        'fig06': encode_image_b64('charts/fig06_v5_apstat_progress.png', max_width=2300),
+        'fig07_c1': encode_image_b64('visual/fig07_visual_city1_01.png', max_width=2400, quality=90),
+        'fig07_c2': encode_image_b64('visual/fig07_visual_city1_02.png', max_width=2400, quality=90),
+        'fig07_s1': encode_image_b64('visual/fig07_visual_sarfig_01.png', max_width=2400, quality=90),
+        'fig07_s2': encode_image_b64('visual/fig07_visual_sarfig_02.png', max_width=2400, quality=90),
+        'arch00': encode_image_b64('arch/arch_00_ucan_original_paper.png', max_width=2400),
+        'arch01': encode_image_b64('arch/arch_01_v1_v2_token_c.png', max_width=2400),
+        'arch02': encode_image_b64('arch/arch_02_v2_hlr_v2.png', max_width=2400),
+        'arch03': encode_image_b64('arch/arch_03_v31_apwr_family.png', max_width=2400),
     }
     gen_date = datetime.now().strftime('%Y-%m-%d')
 
@@ -521,12 +525,13 @@ def build_html() -> str:
     <li><a href="#sec-overview" class="active">0. 核心结果总览</a></li>
     <li><a href="#sec-metrics">1. 任务设定与指标（含 AffPSNR）</a></li>
     <li><a href="#sec-evolution">2. 全历程跨代演进对比</a></li>
-    <li><a href="#sec-v31">3. v3.1 成果与消融模块解析</a></li>
-    <li><a href="#sec-causal">4. 六维零训练因果干预</a></li>
-    <li><a href="#sec-gen">5. ΔQ=2.0 泛化与流式因果</a></li>
-    <li><a href="#sec-visual">6. 真实 SAR 视觉与残差对比</a></li>
-    <li><a href="#sec-v5">7. v5.1 U-Net Transformer 进展</a></li>
-    <li><a href="#sec-conclusion">8. 架构局限、物理边界与后续</a></li>
+    <li><a href="#sec-arch">3. 网络架构图谱（原版→v2/v3.1）</a></li>
+    <li><a href="#sec-v31">4. v3.1 成果与消融模块解析</a></li>
+    <li><a href="#sec-causal">5. 六维零训练因果干预</a></li>
+    <li><a href="#sec-gen">6. ΔQ=2.0 泛化与流式因果</a></li>
+    <li><a href="#sec-visual">7. 真实 SAR 视觉与残差对比</a></li>
+    <li><a href="#sec-v5">8. v5.1 U-Net Transformer 进展</a></li>
+    <li><a href="#sec-conclusion">9. 架构局限、物理边界与后续</a></li>
   </ul>
   <div class="sidebar-meta">
     <div><b>主研发集：</b>qh2p5_ql1p5</div>
@@ -787,9 +792,72 @@ def build_html() -> str:
     </details>
   </section>
 
-  <!-- 第 3 节 -->
+  <!-- 第 3 节：网络架构图谱（原版 UCAN + v1/v2/v3.1 各消融模型） -->
+  <section class="card" id="sec-arch">
+    <h2><span class="sec-num">3</span>网络架构图谱（原版 UCAN 论文架构 → v1 / v2 / v3.1 各模型拓扑）</h2>
+    <p>严格对照 <b>UCAN 原论文（CVPR 2026, arXiv:2603.11680）官方架构图</b>与本仓库实测源码，采用与原论文一致的浅粉彩分组框 + 算子图例风格，完整展示主表所列全部模型的网络拓扑演进：从单帧底座（原版 UCAN）→ <code>v1 C_s42 / v2 C_v2a</code> → <code>v2 UCAN_HLR_v2 / HLR_v2_extra_losses</code> → <code>v3.1 V31_E1_APCalib / V31_E2_WDSR / V31_Causal_L1</code>。点击下方标签切换各代架构图，点击图片可全屏放大。</p>
+
+    <div class="tabs">
+      <button class="tab-btn active" onclick="switchTab(event, 'arch-orig')">原版 UCAN（CVPR 2026 论文原图）</button>
+      <button class="tab-btn" onclick="switchTab(event, 'arch-v12c')">v1 C_s42 &amp; v2 C_v2a（跨帧 Token）</button>
+      <button class="tab-btn" onclick="switchTab(event, 'arch-v2hlr')">v2 UCAN_HLR_v2 &amp; extra_losses</button>
+      <button class="tab-btn" onclick="switchTab(event, 'arch-v31')">v3.1 家族（E1 / E2_WDSR / Causal_L1）</button>
+    </div>
+
+    <div id="arch-orig" class="tab-panel active">
+      <div class="fig-box">
+        <img src="{figs['arch00']}" alt="原版 UCAN CVPR 2026 论文官方架构图" onclick="openLightbox(this)">
+        <div class="fig-cap"><b>图 A0：原版 UCAN（CVPR 2026, arXiv:2603.11680, <code>Detail_Arch.png</code>）官方网络结构图。</b>展示核心 <code>BERFG</code> 残差组内的 <code>Shared/Received WMHSA</code> 与 <code>SFRL/DFRL</code>（共享 <code>A_map</code> 与 <code>A_qk</code>），以及底部三大子模块：(b) <code>Hedgehog Attention (HgA)</code>、(c) <code>Channel Attention (CA)</code> 与 (d) <code>Large Kernel Distillation (LKD / LKSA)</code>。本仓库单帧底座 <code>A_init</code>（0.684M）采用 <code>upscale=1, C=48, share=[N,F,N,F]</code> 构成 <code>RG1→RG2</code> 与 <code>RG3→RG4</code> 两对共享残差组，并引入 LKSA 有界门控 <code>γ=4.0</code> 解决数值失稳。</div>
+      </div>
+    </div>
+
+    <div id="arch-v12c" class="tab-panel">
+      <div class="fig-box">
+        <img src="{figs['arch01']}" alt="v1 C_s42 与 v2 C_v2a 跨帧 Token 架构图" onclick="openLightbox(this)">
+        <div class="fig-cap"><b>图 A1：<code>v1 C_s42</code> 与 <code>v2 C_v2a</code> 同构网络架构（0.883M）。</b>在 <code>RG2 → RG3</code> 交界插入 <code>CrossFrameTokenInteraction</code>（+0.200M）：每帧划分为 4×4 区域经 <code>DWConv3×3 + AvgPool(2×4)</code> 编码为 144 个 96 维 Token，叠加物理帧/行/列位置嵌入后经 2 层带几何距离偏置的跨帧 Transformer 交互，再由零初始化 <code>FiLM</code> 空间调制回注特征。<code>v1 C_s42</code> 与 <code>v2 C_v2a</code> 结构完全相同，差异在于后者引入“前 3k 冻结骨干 + 差异学习率 + EMA”止血配方。</div>
+      </div>
+    </div>
+
+    <div id="arch-v2hlr" class="tab-panel">
+      <div class="fig-box">
+        <img src="{figs['arch02']}" alt="v2 UCAN_HLR_v2 与 HLR_v2_extra_losses 架构图" onclick="openLightbox(this)">
+        <div class="fig-cap"><b>图 A2：<code>v2 UCAN_HLR_v2</code> 与 <code>HLR_v2_extra_losses</code> 双阶段架构（2.428M）。</b>采用双点插入：(b) <code>RG2</code> 后接入 <code>Stage 1</code> 尺度无关频域-空间联合校准（<code>RSDTokenizer + 3×GD-CFA + FraIRLiteFilter + MultiViewStripConsensus</code>）；(c) <code>RG4</code> 后接入 <code>Stage 2</code> 物理高频检索（8×8 高频差分编码 → 128 全局原型蒸馏 + 同行局部 H 检索 → 3× Bilinear 上采样 + 质量非对称阀门 <code>L/H≈7.9×</code>）。<code>HLR_v2_extra_losses</code> 与其拓扑 100% 同构，仅叠加合成孔径权重与 6 项去直流物理损失。</div>
+      </div>
+    </div>
+
+    <div id="arch-v31" class="tab-panel">
+      <div class="fig-box">
+        <img src="{figs['arch03']}" alt="UCAN-APWR v3.1 家族网络架构图" onclick="openLightbox(this)">
+        <div class="fig-cap"><b>图 A3：<code>UCAN-APWR v3.1</code> 家族统一架构（<code>V31_E1_APCalib</code> / <code>V31_E2_WDSR</code> / <code>V31_Causal_L1</code>）。</b>全单帧 UCAN 主干永久冻结（0 可训，彻底消除单帧退化），所有增量模块统一置于 <code>RG2→RG3</code> 交界处：① <code>V31_E1_APCalib</code> 仅启用 <code>M2 AP-Calib</code>（0.179M，600px 合成孔径连续先验 + 6 档软强度分箱 + 正交可分离频谱门控 + 单视角零掩膜重叠共识）；② <code>V31_E2_WDSR</code> [SOTA] 串联 <code>M2 + M3 WDSR-HLR</code>（0.379M 可训，无损 2D Haar DWT/iDWT + 物理地面去重 H-Bank + 保峰降采样 + 全 2D 跨行可微 Top-6 双 Softmax 差分检索）；③ <code>V31_Causal_L1</code> 在 <code>E2</code> 上同步开启严格因果掩膜 <code>t_src ≤ min(t_tgt+1, T-1)</code>，实现零未来泄漏在线流式部署。</div>
+      </div>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>模型拓扑</th>
+            <th>主干冻结策略</th>
+            <th>插入位置</th>
+            <th>核心跨帧 / 检索机制</th>
+            <th class="num">总参 / 可训参</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td><b>原版 UCAN (<code>A_init</code>)</b></td><td>单帧预训练</td><td>无跨帧模块</td><td><code>RG1→RG2</code> &amp; <code>RG3→RG4</code> 共享 <code>WMHSA/SFRL-DFRL</code> + <code>LKSA(γ=4)</code></td><td class="num">0.684M / 0</td></tr>
+          <tr><td><code>v1 C_s42</code> / <code>v2 C_v2a</code></td><td>全参续训 / 热身解冻</td><td><code>RG2 → RG3</code></td><td>4×4 <code>GridPatchTokenizer</code> → 2× 跨帧 Transformer → <code>FiLM</code> 回注</td><td class="num">0.883M / 0.883M</td></tr>
+          <tr><td><code>v2 UCAN_HLR_v2</code> / <code>extra</code></td><td>热身 1.5k 后全解冻</td><td><code>RG2后</code> + <code>RG4后</code></td><td>Stage1 <code>RSD+GD-CFA+FraIR</code> + Stage2 <code>8×8 原型/同行检索 + 3×Bilinear</code></td><td class="num">2.428M / 2.428M</td></tr>
+          <tr><td><code>v3.1 V31_E1_APCalib</code></td><td><b>全主干永久冻结</b></td><td><code>RG2 → RG3</code></td><td>仅 <code>M2 AP-Calib</code>（600px 孔径先验 + 6 档软分箱 + 正交频谱 + 重叠共识）</td><td class="num">0.863M / 0.179M</td></tr>
+          <tr class="highlight"><td><code>v3.1 V31_E2_WDSR</code> <span class="badge badge-sota">SOTA</span></td><td><b>全主干永久冻结</b></td><td><code>RG2 → RG3</code></td><td><code>M2 AP-Calib</code> + <code>M3 WDSR-HLR</code>（无损 Haar DWT + 去重 H-Bank + 跨行差分检索）</td><td class="num">1.062M / <span class="good">0.379M</span></td></tr>
+          <tr><td><code>v3.1 V31_Causal_L1</code></td><td><b>全主干永久冻结</b></td><td><code>RG2 → RG3</code></td><td>与 <code>E2_WDSR</code> 同构 + Stage1/2 全链路 <code>L=1</code> 前瞻因果掩膜（零未来泄漏）</td><td class="num">1.062M / 0.379M</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 第 4 节 -->
   <section class="card" id="sec-v31">
-    <h2><span class="sec-num">3</span>UCAN-APWR v3.1 完整闭环结果与消融模块含义解析</h2>
+    <h2><span class="sec-num">4</span>UCAN-APWR v3.1 完整闭环结果与消融模块含义解析</h2>
     <p>针对 v2 暴露的“解冻主干退化、8×8 下采样与双线性插值磨平散射峰、二值阶跃先验失真”三大根因，<b>v3.1</b> 采取<b>全单帧主干永久冻结（0 可训）</b>策略，将全部 <code>0.379M</code> 可训容量精准投入解码器前的物理校准（Stage 1）与无损小波域检索（Stage 2）。</p>
 
     <h3>核心架构与全部消融变体：具体含义与验证目标</h3>
@@ -893,9 +961,9 @@ def build_html() -> str:
     <p style="font-size:12.8px; color:var(--muted); margin-top:4px;">* 3-Seed（42 / 123 / 2026）独立复现高度稳定（F4 标准差仅 <code>0.0063 dB</code>），在 484 条测试序列上相对 <code>A_init</code> 与 <code>HLR_v2</code> 的 9 帧、F4 及 F4 中心配对提升均达到 <code>p &lt; 10⁻⁸</code>（9 帧胜率相对 <code>A_init</code> 达 83.3%）。</p>
   </section>
 
-  <!-- 第 4 节 -->
+  <!-- 第 5 节 -->
   <section class="card" id="sec-causal">
-    <h2><span class="sec-num">4</span>六维零训练因果干预验证（机制真实性审计）</h2>
+    <h2><span class="sec-num">5</span>六维零训练因果干预验证（机制真实性审计）</h2>
     <p>在不修改任何权重的前提下，对定型模型 <code>V31_E2_WDSR</code> 在测试集全幅 <code>512×512</code> 上实施六种物理干预，直接检验跨帧增益是否真正源于物理滑窗几何与远端高质量参考，而非参数记忆或顺序投机。</p>
 
     <div class="fig-box">
@@ -983,9 +1051,9 @@ def build_html() -> str:
     </div>
   </section>
 
-  <!-- 第 5 节 -->
+  <!-- 第 6 节 -->
   <section class="card" id="sec-gen">
-    <h2><span class="sec-num">5</span>大对比度泛化（ΔQ=2.0）与在线流式块因果（Causal_L1）</h2>
+    <h2><span class="sec-num">6</span>大对比度泛化（ΔQ=2.0）与在线流式块因果（Causal_L1）</h2>
     <div class="callout teal">
       <b>核心发现：</b>① 在更大采样率落差数据集 <code>qh4_ql2</code>（ΔQ=2.0，结构 H−L 落差 +1.56 dB）上，<code>UCAN_v31_Best</code> 呈现出清晰的<b>物理增益放大律</b>——纯跨帧因果净增从主域（ΔQ=1.0）的 <code>+0.0893 dB</code> 自动放大至零样本 <b>+0.1127 dB (+26.2%)</b> 与域内热启 <b>+0.1161 dB (+30.0%)</b>；② 严格禁用未来帧的在线流式 <code>Causal_L1</code>（仅 L=1 帧前瞻）仍保留 <b>71.2%</b> 全序列 F4 净增，并超越非因果 <code>HLR_v2</code>。
     </div>
@@ -1020,9 +1088,9 @@ def build_html() -> str:
     </div>
   </section>
 
-  <!-- 第 6 节 -->
+  <!-- 第 7 节 -->
   <section class="card" id="sec-visual">
-    <h2><span class="sec-num">6</span>真实 SAR 序列中心低质量帧（F4）视觉恢复与残差热图对比</h2>
+    <h2><span class="sec-num">7</span>真实 SAR 序列中心低质量帧（F4）视觉恢复与残差热图对比</h2>
     <p>从 <code>results/sampled_longstrips/</code> 抽取 4 条真实 9 帧长条带（2 条主测试集 <code>city1_histeq</code> + 2 条验证集 <code>sar_figure</code>），按演进链 <code>LQ → A_init → v1 D1 → v2 HLR_v2 → v3.1 E2_WDSR → v3.1 Causal_L1 → GT</code> 三行精排展示 F4 整帧、中心区域 <code>128×128</code> ROI 4× 放大及统一色阶残差热图 <code>|Pred − GT|</code>（最右侧 GT 列下方为误差改善热图：红色表示 v3.1 误差更小）。点击下方按钮切换 4 个场景，点击图片可全屏放大。</p>
 
     <div class="tabs">
@@ -1086,9 +1154,9 @@ def build_html() -> str:
     <p style="font-size:13px; color:#374151; margin-top:4px;"><b>诊断结论：</b><code>v3.1 E2_WDSR</code> 的纯结构相关性 <b>S = 0.8019</b> 远高于 LQ（<code>0.7567</code>），甚至高于有场景泄漏的旧模型（<code>0.7973</code>）；总 PSNR 与 SSIM 下滑纯粹源于对比度项 C 从 0.9808 跌至 0.8867。这直接印证了 <b>v5.1 引入跨帧辐射统计校准（SceneStat-AdaLN）</b> 的必要性。</p>
   </section>
 
-  <!-- 第 7 节 -->
+  <!-- 第 8 节 -->
   <section class="card" id="sec-v5">
-    <h2><span class="sec-num">7</span>v5.1 APStat-Former（U-Net Transformer 新路线）前沿进展</h2>
+    <h2><span class="sec-num">8</span>v5.1 APStat-Former（U-Net Transformer 新路线）前沿进展</h2>
     <p>为突破 UCAN 架构容量与推理速度双重天花板，v5.1 全面转向 <b>4 级层次化 U-Net Transformer（<code>APStat-Former</code>）</b>：先通过 Step 0-A 量化统计校准的真实理论潜力，再于 Step 1 在精确同参（<code>~3.33M</code>）下短跑筛选最优单帧底座，为 Stage 2 跨帧统计校准与槽字典筑底。</p>
 
     <div class="fig-box">
@@ -1148,9 +1216,9 @@ def build_html() -> str:
     <p style="font-size:12.8px; color:var(--muted); margin-top:4px;">* Step 0-A 翻转一致性实测同步确认：垂直距离翻转会令 <code>A_init</code> Test F4 掉 <code>-0.0564 dB</code>，因此 v5.1 全线关闭垂直翻转，仅启用物理严格对称的 <code>2×</code> 水平方位镜像 + 帧倒序增强。</p>
   </section>
 
-  <!-- 第 8 节：用户指定核心结尾论述 -->
+  <!-- 第 9 节：用户指定核心结尾论述 -->
   <section class="card" id="sec-conclusion">
-    <h2><span class="sec-num">8</span>阶段总结、UCAN 架构局限、V 谷物理边界与后续计划</h2>
+    <h2><span class="sec-num">9</span>阶段总结、UCAN 架构局限、V 谷物理边界与后续计划</h2>
 
     <div class="callout red">
       <b>核心判断总结：</b>① 现有 <b>UCAN 架构存在明显结构与效率缺陷</b>，v5.1 全面转向 <b>U-Net Transformer（APStat-Former）</b> 是突破上限的必然选择；② 从当前全部实证数据来看，<b>序列恢复很难将 F0–F8 的 PSNR / SSIM 曲线中间（F4 附近）拉成接近水平</b>——网络恢复质量在物理上高度依赖于输入图像本身的信息量。

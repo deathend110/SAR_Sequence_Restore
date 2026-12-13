@@ -1,4 +1,4 @@
-"""零泄漏多场景抽样推理脚本：为基线与 V1/V2/V3.1 模型生成 9 帧横向拼接长图（512x4608）及指标汇总。"""
+"""零泄漏多场景抽样推理脚本：为基线与 V1/V2/V3.1/V5.1 模型生成 9 帧横向拼接长图（512x4608）及指标汇总。"""
 
 import argparse
 import csv
@@ -32,7 +32,7 @@ DATAROOT_GT = Path(
     'range_2d_sft_qh2p5_ql1p5_s1_fr0p9_fa0p5_phi0_lp0p99_hp99p9_roi600_eb64/GT'
 )
 
-# 全部 14 个模型清单：4 个单帧基线 + V1 最优 + V2 最优 + V3.1 全部 8 个 s42 模型
+# 全部 17 个模型清单：4 个单帧基线 + V1 最优 + V2 最优 + V3.1 全部 8 个 s42 模型 + V5.1 三个核心对照模型
 # 元组格式：(输出名, 推理模式 'single'|'sequence', YAML 配置路径, 权重路径)
 MODEL_SPECS = [
     (
@@ -118,6 +118,24 @@ MODEL_SPECS = [
         'sequence',
         'options/SAR/v3_1/UCAN_v3_1_Causal_L1_s42.yml',
         'experiments/ucan_seq_v31_causal_l1_s42/models/net_g_best_psnr.pth',
+    ),
+    (
+        '15_v5_V5Single',
+        'sequence',
+        'options/SAR/v5/APStat_v5_Step2_V5Single_512x512_s42.yml',
+        'experiments/sar_v5_step2_v5single_512x512_s42/models/net_g_best_psnr.pth',
+    ),
+    (
+        '16_v5_V5Blind',
+        'sequence',
+        'options/SAR/v5/APStat_v5_Step3_V5Blind_s42.yml',
+        'experiments/sar_v5_step3_v5blind_s42/models/net_g_best_psnr.pth',
+    ),
+    (
+        '17_v5_APStat_Best',
+        'sequence',
+        'options/SAR/v5/APStat_v5_Step4_S1SceneStat_s42.yml',
+        'experiments/sar_v5_step4_s1_scenestat_s42/models/net_g_best_psnr.pth',
     ),
 ]
 
@@ -299,16 +317,50 @@ def infer_sequence_model_batch(
     return used_key, outputs
 
 
+def load_longstrip_png(strip_path: Path) -> np.ndarray:
+    """将已保存的 512x4608 横向拼接无损 PNG 拆回 [9, 512, 512] uint8。"""
+    strip = cv2.imread(str(strip_path), cv2.IMREAD_GRAYSCALE)
+    if strip is None or strip.shape != (512, 512 * 9):
+        raise ValueError(f'无法读取或尺寸不符的拼接图：{strip_path}')
+    return np.stack([strip[:, t * 512 : (t + 1) * 512] for t in range(9)], axis=0)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out-dir', type=Path, default=ROOT / 'results/sampled_longstrips')
     parser.add_argument('--seed', type=int, default=42)
     parser.add_argument('--device', type=str, default='cuda:0')
+    parser.add_argument(
+        '--only-v5',
+        action='store_true',
+        help='仅增量推理 V5.1 模型（15_v5_V5Single / 16_v5_V5Blind / 17_v5_APStat_Best），并合并更新 metrics_summary.csv',
+    )
+    parser.add_argument(
+        '--models',
+        nargs='+',
+        default=None,
+        help='仅推理指定 model_name 列表，并与现有 metrics_summary.csv 合并去重',
+    )
     args = parser.parse_args()
 
     device = torch.device(args.device if torch.cuda.is_available() else 'cpu')
     out_dir: Path = args.out_dir
     out_dir.mkdir(parents=True, exist_ok=True)
+
+    # 选择待推理的模型子集
+    if args.models:
+        selected_names = set(args.models)
+        active_specs = [spec for spec in MODEL_SPECS if spec[0] in selected_names]
+        incremental = True
+    elif args.only_v5:
+        active_specs = [spec for spec in MODEL_SPECS if spec[0].startswith(('15_v5_', '16_v5_', '17_v5_'))]
+        incremental = True
+    else:
+        active_specs = list(MODEL_SPECS)
+        incremental = False
+
+    if not active_specs:
+        raise ValueError('未匹配到任何待推理模型，请检查 --models 或 --only-v5 参数。')
 
     sampled = sample_zero_leak_sequences(seed=args.seed)
     seq_lines = [f'{seq_name}\t{split_source}' for split_source, seq_name in sampled]
@@ -319,44 +371,68 @@ def main() -> None:
 
     sequences_lq: dict[str, np.ndarray] = {}
     sequences_gt: dict[str, np.ndarray] = {}
-    metric_rows: list[dict] = []
+    # 增量模式下保留已有 CSV 中其他模型的记录，按 (sequence_name, model_name) 去重更新
+    merged_rows: dict[tuple[str, str], dict] = {}
+    csv_path = out_dir / 'metrics_summary.csv'
+    if incremental and csv_path.exists():
+        with csv_path.open(encoding='utf-8', newline='') as f:
+            for row in csv.DictReader(f):
+                merged_rows[(row['sequence_name'], row['model_name'])] = row
 
     for split_source, seq_name in sampled:
-        lq_u8 = np.stack([cv2.imread(str(DATAROOT_LQ / seq_name / f'{t:03d}.png'), cv2.IMREAD_GRAYSCALE) for t in range(9)])
-        gt_u8 = np.stack([cv2.imread(str(DATAROOT_GT / seq_name / f'{t:03d}.png'), cv2.IMREAD_GRAYSCALE) for t in range(9)])
+        seq_dir = out_dir / seq_name
+        raw_lq_dir = DATAROOT_LQ / seq_name
+        raw_gt_dir = DATAROOT_GT / seq_name
+        if raw_lq_dir.exists() and raw_gt_dir.exists():
+            lq_u8 = np.stack([cv2.imread(str(raw_lq_dir / f'{t:03d}.png'), cv2.IMREAD_GRAYSCALE) for t in range(9)])
+            gt_u8 = np.stack([cv2.imread(str(raw_gt_dir / f'{t:03d}.png'), cv2.IMREAD_GRAYSCALE) for t in range(9)])
+            save_longstrip_png(lq_u8, seq_dir / '00_LQ.png')
+            save_longstrip_png(gt_u8, seq_dir / '99_GT.png')
+        elif (seq_dir / '00_LQ.png').exists() and (seq_dir / '99_GT.png').exists():
+            # 数据集路径不可达时，支持直接从已归档的无损 00_LQ.png / 99_GT.png 恢复输入帧
+            lq_u8 = load_longstrip_png(seq_dir / '00_LQ.png')
+            gt_u8 = load_longstrip_png(seq_dir / '99_GT.png')
+        else:
+            raise FileNotFoundError(f'既未找到原始数据目录 {raw_lq_dir}，也未找到已归档长图 {seq_dir}/00_LQ.png')
+
         sequences_lq[seq_name] = lq_u8
         sequences_gt[seq_name] = gt_u8
+        if (seq_name, '00_LQ') not in merged_rows:
+            merged_rows[(seq_name, '00_LQ')] = compute_metrics_row(seq_name, split_source, '00_LQ', '-', lq_u8, gt_u8)
 
-        seq_dir = out_dir / seq_name
-        save_longstrip_png(lq_u8, seq_dir / '00_LQ.png')
-        save_longstrip_png(gt_u8, seq_dir / '99_GT.png')
-        metric_rows.append(compute_metrics_row(seq_name, split_source, '00_LQ', '-', lq_u8, gt_u8))
-
-    for idx, (model_name, mode, opt_rel, ckpt_rel) in enumerate(MODEL_SPECS, start=1):
+    for idx, (model_name, mode, opt_rel, ckpt_rel) in enumerate(active_specs, start=1):
         opt_path = ROOT / opt_rel
         ckpt_path = ROOT / ckpt_rel
         opt = yaml_load(str(opt_path))
-        print(f'[{idx:02d}/{len(MODEL_SPECS)}] 推理 {model_name} ({mode}) ...', flush=True)
+        print(f'[{idx:02d}/{len(active_specs)}] 推理 {model_name} ({mode}) ...', flush=True)
         if mode == 'single':
             used_key, outputs = infer_single_frame_model(opt, ckpt_path, sequences_lq, device)
         else:
             used_key, outputs = infer_sequence_model_batch(opt, ckpt_path, sequences_lq, device)
 
+        cur_rows = []
         for split_source, seq_name in sampled:
             pred_u8 = outputs[seq_name]
             save_longstrip_png(pred_u8, out_dir / seq_name / f'{model_name}.png')
             row = compute_metrics_row(seq_name, split_source, model_name, used_key, pred_u8, sequences_gt[seq_name])
-            metric_rows.append(row)
-        avg_9f = float(np.mean([r['nine_frame_psnr'] for r in metric_rows if r['model_name'] == model_name]))
-        avg_f4 = float(np.mean([r['f4_psnr'] for r in metric_rows if r['model_name'] == model_name]))
+            merged_rows[(seq_name, model_name)] = row
+            cur_rows.append(row)
+        avg_9f = float(np.mean([r['nine_frame_psnr'] for r in cur_rows]))
+        avg_f4 = float(np.mean([r['f4_psnr'] for r in cur_rows]))
         print(f'    完成 ({used_key}) | 4-seq均值 9f={avg_9f:.4f} dB, F4={avg_f4:.4f} dB', flush=True)
 
     # 按序列与模型顺序写出汇总指标 CSV
     seq_order = {seq_name: i for i, (_, seq_name) in enumerate(sampled)}
-    metric_rows.sort(key=lambda r: (seq_order[r['sequence_name']], r['model_name']))
-    csv_path = out_dir / 'metrics_summary.csv'
+    metric_rows = list(merged_rows.values())
+    metric_rows.sort(key=lambda r: (seq_order.get(r['sequence_name'], 999), r['model_name']))
+    fieldnames = [
+        'sequence_name', 'split_source', 'model_name', 'loaded_param_key',
+        'nine_frame_psnr', 'nine_frame_ssim', 'f4_psnr', 'f4_ssim',
+        *[f'f{t}_psnr' for t in range(9)],
+        *[f'f{t}_ssim' for t in range(9)],
+    ]
     with csv_path.open('w', encoding='utf-8', newline='') as f:
-        writer = csv.DictWriter(f, fieldnames=list(metric_rows[0].keys()))
+        writer = csv.DictWriter(f, fieldnames=fieldnames)
         writer.writeheader()
         writer.writerows(metric_rows)
     print(f'全部完成！结果保存在：{out_dir}')
