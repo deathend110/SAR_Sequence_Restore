@@ -216,6 +216,7 @@ class DirectionalOverlapLoss(nn.Module):
         criterion: str = 'charbonnier',
         eps: float = 1e-9,
         reduction: str = 'mean',
+        symmetric: bool = False,
     ):
         super().__init__()
         if reduction not in ('mean', 'sum'):
@@ -227,6 +228,8 @@ class DirectionalOverlapLoss(nn.Module):
         self.criterion = criterion
         self.eps = float(eps)
         self.reduction = reduction
+        # 均匀采样率对照（如全 Q=2）可开启对称双向重叠一致性，默认 False 保持原单向自蒸馏不变
+        self.symmetric = bool(symmetric)
 
     def _penalty(self, diff: torch.Tensor) -> torch.Tensor:
         if self.criterion == 'l1':
@@ -275,19 +278,23 @@ class DirectionalOverlapLoss(nn.Module):
         left_overlap = pred_ord[:, :-1, :, :, step_w:]
         right_overlap = pred_ord[:, 1:, :, :, :width - step_w]
 
-        # 左帧质量更高时左帧 detach 教右帧；右帧质量更高时右帧 detach 教左帧；相等时双向半权
-        left_is_teacher = (q_left > q_right + 1e-6).view(bsz, t_count - 1, 1, 1, 1)
-        right_is_teacher = (q_right > q_left + 1e-6).view(bsz, t_count - 1, 1, 1, 1)
+        if self.symmetric:
+            # 均匀质量域下采用对称双向重叠一致性（与等质量分支保持一致的 0.5 系数）
+            err = 0.5 * self._penalty(right_overlap - left_overlap)
+        else:
+            # 左帧质量更高时左帧 detach 教右帧；右帧质量更高时右帧 detach 教左帧；相等时双向半权
+            left_is_teacher = (q_left > q_right + 1e-6).view(bsz, t_count - 1, 1, 1, 1)
+            right_is_teacher = (q_right > q_left + 1e-6).view(bsz, t_count - 1, 1, 1, 1)
 
-        diff_l2r = right_overlap - left_overlap.detach()
-        diff_r2l = left_overlap - right_overlap.detach()
-        diff_sym = right_overlap - left_overlap
+            diff_l2r = right_overlap - left_overlap.detach()
+            diff_r2l = left_overlap - right_overlap.detach()
+            diff_sym = right_overlap - left_overlap
 
-        err = torch.where(
-            left_is_teacher,
-            self._penalty(diff_l2r),
-            torch.where(right_is_teacher, self._penalty(diff_r2l), 0.5 * self._penalty(diff_sym)),
-        )
+            err = torch.where(
+                left_is_teacher,
+                self._penalty(diff_l2r),
+                torch.where(right_is_teacher, self._penalty(diff_r2l), 0.5 * self._penalty(diff_sym)),
+            )
         valid_mask = adj_valid.view(bsz, t_count - 1, 1, 1, 1).to(dtype=err.dtype)
         err_masked = err * valid_mask
 
