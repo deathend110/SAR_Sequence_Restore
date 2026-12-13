@@ -1,7 +1,7 @@
 """构建单比特 SAR 序列恢复完整实验结果单文件自包含 HTML 报告。
 
-所有图片自动从 docs/report_figures/ 读取并经优化压缩后以 Base64 内嵌，
-不依赖任何外部 CDN 或本地路径，生成单文件 docs/SAR_Experiment_Results_Report.html，
+所有图片自动从 docs/report_figures/v3_1/{arch,charts,visual}/ 读取并经优化压缩后以 Base64 内嵌，
+不依赖任何外部 CDN 或本地路径，生成单文件 docs/UCAN_exp3/SAR_Experiment_Results_Report_v3_1.html，
 双击即可离线完整打开汇报。
 """
 
@@ -15,13 +15,13 @@ from pathlib import Path
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
-FIG_DIR = ROOT / 'docs' / 'report_figures'
-OUT_HTML = ROOT / 'docs' / 'SAR_Experiment_Results_Report.html'
+FIG_DIR = ROOT / 'docs' / 'report_figures' / 'v3_1'
+OUT_HTML = ROOT / 'docs' / 'UCAN_exp3' / 'SAR_Experiment_Results_Report_v3_1.html'
 
 
-def encode_image_b64(filename: str, max_width: int = 2200, quality: int = 88) -> str:
+def encode_image_b64(rel_path: str, max_width: int = 2200, quality: int = 88) -> str:
     """将高清图表优化缩放后转为 Base64 data URI（统计图用 PNG 保持锐利文字，视觉拼图用高质 WebP/JPEG 控体积）。"""
-    path = FIG_DIR / filename
+    path = FIG_DIR / rel_path
     if not path.exists():
         raise FileNotFoundError(f'缺少图表文件: {path}')
 
@@ -31,7 +31,7 @@ def encode_image_b64(filename: str, max_width: int = 2200, quality: int = 88) ->
         im = im.resize((max_width, new_h), Image.Resampling.LANCZOS)
 
     buf = io.BytesIO()
-    if filename.startswith('fig07_'):
+    if Path(rel_path).name.startswith('fig07_'):
         # 真实灰度/热图拼图采用 WebP 高质量压缩，清晰度几乎无损且体积缩小 ~75%
         im.convert('RGB').save(buf, format='WEBP', quality=quality, method=5)
         mime = 'image/webp'
@@ -41,26 +41,26 @@ def encode_image_b64(filename: str, max_width: int = 2200, quality: int = 88) ->
         mime = 'image/png'
 
     b64 = base64.b64encode(buf.getvalue()).decode('ascii')
-    print(f'[Embed] {filename:34s} -> {len(buf.getvalue()) / 1024:6.1f} KB ({mime})')
+    print(f'[Embed] {rel_path:42s} -> {len(buf.getvalue()) / 1024:6.1f} KB ({mime})')
     return f'data:{mime};base64,{b64}'
 
 
 def build_html() -> str:
     figs = {
-        'fig01': encode_image_b64('fig01_cross_gen_overview.png', max_width=2200),
-        'fig02': encode_image_b64('fig02_framewise_evolution.png', max_width=2300),
-        'fig03': encode_image_b64('fig03_v31_ablation_overview.png', max_width=2200),
-        'fig04': encode_image_b64('fig04_causal_intervention.png', max_width=2200),
-        'fig05': encode_image_b64('fig05_generalization_and_causal.png', max_width=2300),
-        'fig06': encode_image_b64('fig06_v5_apstat_progress.png', max_width=2300),
-        'fig07_c1': encode_image_b64('fig07_visual_city1_01.png', max_width=2400, quality=90),
-        'fig07_c2': encode_image_b64('fig07_visual_city1_02.png', max_width=2400, quality=90),
-        'fig07_s1': encode_image_b64('fig07_visual_sarfig_01.png', max_width=2400, quality=90),
-        'fig07_s2': encode_image_b64('fig07_visual_sarfig_02.png', max_width=2400, quality=90),
-        'arch00': encode_image_b64('arch_00_ucan_original_paper.png', max_width=2400),
-        'arch01': encode_image_b64('arch_01_v1_v2_token_c.png', max_width=2400),
-        'arch02': encode_image_b64('arch_02_v2_hlr_v2.png', max_width=2400),
-        'arch03': encode_image_b64('arch_03_v31_apwr_family.png', max_width=2400),
+        'fig01': encode_image_b64('charts/fig01_cross_gen_overview.png', max_width=2200),
+        'fig02': encode_image_b64('charts/fig02_framewise_evolution.png', max_width=2300),
+        'fig03': encode_image_b64('charts/fig03_v31_ablation_overview.png', max_width=2200),
+        'fig04': encode_image_b64('charts/fig04_causal_intervention.png', max_width=2200),
+        'fig05': encode_image_b64('charts/fig05_generalization_and_causal.png', max_width=2300),
+        'fig06': encode_image_b64('charts/fig06_v5_apstat_progress.png', max_width=2300),
+        'fig07_c1': encode_image_b64('visual/fig07_visual_city1_01.png', max_width=2400, quality=90),
+        'fig07_c2': encode_image_b64('visual/fig07_visual_city1_02.png', max_width=2400, quality=90),
+        'fig07_s1': encode_image_b64('visual/fig07_visual_sarfig_01.png', max_width=2400, quality=90),
+        'fig07_s2': encode_image_b64('visual/fig07_visual_sarfig_02.png', max_width=2400, quality=90),
+        'arch00': encode_image_b64('arch/arch_00_ucan_original_paper.png', max_width=2400),
+        'arch01': encode_image_b64('arch/arch_01_v1_v2_token_c.png', max_width=2400),
+        'arch02': encode_image_b64('arch/arch_02_v2_hlr_v2.png', max_width=2400),
+        'arch03': encode_image_b64('arch/arch_03_v31_apwr_family.png', max_width=2400),
     }
     gen_date = datetime.now().strftime('%Y-%m-%d')
 

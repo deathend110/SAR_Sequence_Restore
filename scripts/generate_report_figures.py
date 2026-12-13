@@ -1,7 +1,7 @@
 """生成单比特 SAR 序列恢复实验汇报用全套高清图表（300 DPI PNG + 矢量 PDF）。
 
 所有数值严格读取自 docs/ 与 results/ 下已落盘的实测 JSON/CSV 与实验报告台账，
-严禁编造或插值未测数据。输出目录：docs/report_figures/。
+严禁编造或插值未测数据。输出目录：docs/report_figures/v3_1/{charts,visual}/。
 """
 
 from __future__ import annotations
@@ -23,7 +23,8 @@ from PIL import Image
 from scipy.ndimage import uniform_filter
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT_DIR = ROOT / 'docs' / 'report_figures'
+# 按版本与图表类型分层归档：定量图表写入 charts/，视觉拼图写入 visual/
+OUT_DIR = ROOT / 'docs' / 'report_figures' / 'v3_1'
 
 # 统一顶刊配色方案（高对比度、色盲友好、浅色学术背景适配）
 PALETTE = {
@@ -108,10 +109,11 @@ def load_per_seq_csv(rel_path: str) -> Dict[str, Dict[str, float]]:
     return data
 
 
-def save_figure(fig: plt.Figure, stem: str) -> None:
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    png_path = OUT_DIR / f'{stem}.png'
-    pdf_path = OUT_DIR / f'{stem}.pdf'
+def save_figure(fig: plt.Figure, stem: str, subdir: str = 'charts') -> None:
+    target_dir = OUT_DIR / subdir
+    target_dir.mkdir(parents=True, exist_ok=True)
+    png_path = target_dir / f'{stem}.png'
+    pdf_path = target_dir / f'{stem}.pdf'
     fig.savefig(png_path, dpi=300, bbox_inches='tight')
     fig.savefig(pdf_path, bbox_inches='tight')
     plt.close(fig)
@@ -1003,7 +1005,7 @@ def plot_fig07_visual_comparisons() -> None:
 
         fig.suptitle(f'真实 SAR 序列中心低质量帧 F4 视觉恢复与残差对比 — {scene_title}\n序列：{seq_name}（ROI: y={y0}..{y0+roi_size}, x={x0}..{x0+roi_size}；AffPSNR 为去全局亮度偏移后的结构精度）',
                      fontsize=12.2, fontweight='bold', y=1.01)
-        save_figure(fig, out_stem)
+        save_figure(fig, out_stem, subdir='visual')
 
 
 def main() -> None:

@@ -4,7 +4,7 @@
 - 白底 + 浅粉彩虚线圆角大分组框（浅粉红/冰蓝/暖黄/薰衣草紫/薄荷绿）
 - 柔和粉彩实心圆角算子块 + 细深灰描边（#4B5563）
 - 3D 堆叠特征张量切片 + 标准数学算子圆圈（⊕ ⊙ ⊗ © Ⓢ）+ 右侧统一图例栏
-- 输出 300 DPI PNG 与矢量 PDF 至 docs/report_figures/
+- 输出 300 DPI PNG 与矢量 PDF 至 docs/report_figures/v3_1/arch/
 """
 
 from __future__ import annotations
@@ -20,7 +20,8 @@ import matplotlib.patches as patches
 import matplotlib.pyplot as plt
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT_DIR = ROOT / 'docs' / 'report_figures'
+# 架构图统一归档至 v3.1 版本专属子目录，避免污染根目录
+OUT_DIR = ROOT / 'docs' / 'report_figures' / 'v3_1' / 'arch'
 
 # 严格复刻原版 UCAN 论文 Detail_Arch.png 的粉彩色系
 UCAN_STYLE = {
