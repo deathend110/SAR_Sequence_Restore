@@ -66,6 +66,7 @@ def main() -> None:
     # 01. A_init_q2 (UCAN 单帧底座, 100k, milestones=[60k, 85k])
     c01 = _load('options/SAR/train_ucan_a_init_scene_v1.yml')
     c01['name'] = 'sar_q2_01_a_init_s42'
+    c01['network_g']['use_checkpoint'] = True
     _patch_datasets(c01)
     c01['train']['total_iter'] = 100000
     c01['train']['scheduler']['milestones'] = [60000, 85000]
