@@ -24,12 +24,17 @@ def _load(path: str) -> dict:
 
 
 def _patch_datasets(cfg: dict) -> None:
-    for split_key in ('train', 'val'):
+    for split_key in ('train', 'val', 'test'):
         if split_key in cfg.get('datasets', {}):
             ds = cfg['datasets'][split_key]
             ds['dataroot_lq'] = Q2_LQ
             ds['dataroot_gt'] = Q2_GT
-            ds['split_file'] = SPLIT_TRAIN if split_key == 'train' else SPLIT_VAL
+            if split_key == 'train':
+                ds['split_file'] = SPLIT_TRAIN
+            elif split_key == 'val':
+                ds['split_file'] = SPLIT_VAL
+            else:
+                ds['split_file'] = 'docs/UCAN_exp1/splits/scene_split_v1/test.txt'
 
 
 def _patch_option1_losses(cfg: dict, symmetric_overlap: bool = True) -> None:
