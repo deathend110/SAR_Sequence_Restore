@@ -17,7 +17,7 @@ datasets:
     grid_h: 4
     use_shuffle: true
     num_worker_per_gpu: 6
-    batch_size_per_gpu: 12
+    batch_size_per_gpu: 8
     dataset_enlarge_ratio: 1
     prefetch_mode: null
     num_frames: 33
@@ -110,13 +110,13 @@ path:
   param_key_g: params_ema
   resume_state: null
 train:
-  total_iter: 20000
-  warmup_iter: 400
+  total_iter: 6000
+  warmup_iter: 200
   ema_decay: 0.999
   ema_warmup: true
   amp_dtype: bf16
-  freeze_backbone_iters: 3000
-  backbone_lr: 2.0e-05
+  freeze_backbone_iters: 1200
+  backbone_lr: 1.633e-05
   grad_clip_norm: 1.0
   mse_loss_weight: 2.0
   l_region_weight: 1.0
@@ -126,7 +126,7 @@ train:
   ssim_loss_weight: 0.01
   optim_g:
     type: Adam
-    lr: 0.00025
+    lr: 0.00020412
     weight_decay: 0
     betas:
     - 0.9
@@ -134,7 +134,7 @@ train:
   scheduler:
     type: CosineAnnealingRestartLR
     periods:
-    - 20000
+    - 6000
     restart_weights:
     - 1
     eta_min: 1.0e-06
@@ -153,13 +153,12 @@ train:
   aperture_length: 150.0
   h_intervals: *id001
 val:
-  val_freq: 20000
+  val_freq: 6000
   val_iters:
-  - 4000
-  - 8000
-  - 12000
-  - 16000
-  - 20000
+  - 1500
+  - 3000
+  - 4500
+  - 6000
   save_img: false
   pbar: false
   metrics:
@@ -172,14 +171,13 @@ val:
       crop_border: 0
       test_y_channel: false
 logger:
-  print_freq: 200
-  save_checkpoint_freq: 20000
+  print_freq: 100
+  save_checkpoint_freq: 6000
   save_checkpoint_iters:
-  - 4000
-  - 8000
-  - 12000
-  - 16000
-  - 20000
+  - 1500
+  - 3000
+  - 4500
+  - 6000
   use_tb_logger: true
   wandb:
     project: null

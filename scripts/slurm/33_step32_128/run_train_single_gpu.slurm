@@ -101,3 +101,10 @@ fi
 
 echo "[INFO] Launching: ${TRAIN_CMD[*]}"
 "${TRAIN_CMD[@]}"
+
+# 训练完成后自动挑选最优 PSNR/SSIM 并生成 net_g_best_psnr.pth 软链，保障下游序列作业无缝热启
+EXP_NAME=$(.venv/bin/python -c "import yaml; print(yaml.safe_load(open('${CONFIG_YML}', encoding='utf-8'))['name'])")
+if [[ -d "experiments/${EXP_NAME}/models" ]]; then
+  echo "[INFO] Pruning checkpoints and linking net_g_best_psnr.pth for experiments/${EXP_NAME} ..."
+  .venv/bin/python scripts/prune_checkpoints.py --exp-dir "experiments/${EXP_NAME}"
+fi

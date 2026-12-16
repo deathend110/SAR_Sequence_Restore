@@ -18,7 +18,7 @@ datasets:
     return_aperture_prior: false
     use_shuffle: true
     num_worker_per_gpu: 6
-    batch_size_per_gpu: 32
+    batch_size_per_gpu: 77
     dataset_enlarge_ratio: 1
     prefetch_mode: null
     num_frames: 33
@@ -104,7 +104,7 @@ train:
   f4_frame_weight: 1.0
   optim_g:
     type: AdamW
-    lr: 0.00045
+    lr: 0.00069804
     weight_decay: 0.0005
     betas:
     - 0.9

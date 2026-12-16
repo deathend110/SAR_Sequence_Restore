@@ -17,7 +17,9 @@ def _parse_val_history(exp_dir: Path) -> list[dict]:
             metrics = entry.get('metrics', {})
             per_frame = entry.get('per_frame', {})
             psnr_list = per_frame.get('psnr') if isinstance(per_frame, dict) else None
-            f4_psnr = float(psnr_list[4]) if isinstance(psnr_list, list) and len(psnr_list) >= 5 else None
+            # 兼容 9 帧 (中心 F4) 与 33 帧 (中心 F16) 等任意奇数帧序列
+            center_idx = (len(psnr_list) // 2) if isinstance(psnr_list, list) and len(psnr_list) > 0 else None
+            f4_psnr = float(psnr_list[center_idx]) if center_idx is not None else None
             records.append({
                 'iter': int(entry['iter']),
                 'psnr': float(metrics.get('psnr', float('-inf'))),

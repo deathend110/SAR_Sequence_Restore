@@ -15,7 +15,7 @@ datasets:
     gt_size: 128
     use_shuffle: true
     num_worker_per_gpu: 6
-    batch_size_per_gpu: 48
+    batch_size_per_gpu: 9
     dataset_enlarge_ratio: 1
     prefetch_mode: null
     num_frames: 33
@@ -78,7 +78,7 @@ train:
   ema_decay: 0.999
   optim_g:
     type: Adam
-    lr: 0.0006
+    lr: 0.00025981
     weight_decay: 0
     betas:
     - 0.9

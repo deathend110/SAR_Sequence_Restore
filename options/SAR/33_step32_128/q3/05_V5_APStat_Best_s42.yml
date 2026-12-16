@@ -19,7 +19,7 @@ datasets:
     grid_h: 4
     use_shuffle: true
     num_worker_per_gpu: 6
-    batch_size_per_gpu: 6
+    batch_size_per_gpu: 2
     dataset_enlarge_ratio: 1
     prefetch_mode: null
     num_frames: 33
@@ -111,7 +111,7 @@ train:
   amp_dtype: bf16
   grad_accum_steps: 1
   grad_clip_norm: 1.0
-  backbone_lr: 8.0e-05
+  backbone_lr: 4.619e-05
   mse_loss_weight: 2.0
   l_region_weight: 1.0
   f4_frame_weight: 1.0
@@ -119,7 +119,7 @@ train:
   rand_drop_edge_prob: 0.1
   optim_g:
     type: AdamW
-    lr: 0.00035
+    lr: 0.00020207
     weight_decay: 0.0001
     betas:
     - 0.9

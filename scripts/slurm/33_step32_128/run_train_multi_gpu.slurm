@@ -88,3 +88,9 @@ TRAIN_CMD+=("${FORCE_YML_ARGS[@]}")
 
 echo "[INFO] Launching DDP: ${TRAIN_CMD[*]}"
 "${TRAIN_CMD[@]}"
+
+EXP_NAME=$(.venv/bin/python -c "import yaml; print(yaml.safe_load(open('${CONFIG_YML}', encoding='utf-8'))['name'])")
+if [[ -d "experiments/${EXP_NAME}/models" ]]; then
+  echo "[INFO] Pruning checkpoints and linking net_g_best_psnr.pth for experiments/${EXP_NAME} ..."
+  .venv/bin/python scripts/prune_checkpoints.py --exp-dir "experiments/${EXP_NAME}"
+fi

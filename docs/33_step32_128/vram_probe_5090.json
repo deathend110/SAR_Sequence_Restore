@@ -1,0 +1,83 @@
+{
+  "gpu_name": "NVIDIA GeForce RTX 5090",
+  "gpu_total_gb": 31.36,
+  "max_vram_gb": 29.0,
+  "config_dir": "options/SAR/33_step32_128/q2",
+  "models": [
+    {
+      "config": "01_A_init_s42.yml",
+      "model_type": "UCANModel",
+      "init_bs": 48,
+      "recommended_bs": 9,
+      "peak_allocated_gb": 26.753,
+      "peak_reserved_gb": 28.787,
+      "step_time_ms": 380.42,
+      "samples_per_sec": 23.66,
+      "init_lr": 0.0006,
+      "recommended_lr": 0.00025981,
+      "recommended_backbone_lr": null,
+      "total_iter": 120000,
+      "est_train_hours_1gpu": 12.68
+    },
+    {
+      "config": "02_V5_Single_s42.yml",
+      "model_type": "APStatSingleModel",
+      "init_bs": 32,
+      "recommended_bs": 77,
+      "peak_allocated_gb": 28.523,
+      "peak_reserved_gb": 28.633,
+      "step_time_ms": 326.71,
+      "samples_per_sec": 235.68,
+      "init_lr": 0.00045,
+      "recommended_lr": 0.00069804,
+      "recommended_backbone_lr": null,
+      "total_iter": 100000,
+      "est_train_hours_1gpu": 9.08
+    },
+    {
+      "config": "03_V2_HLR_v2_s42.yml",
+      "model_type": "UCANSequenceModel",
+      "init_bs": 12,
+      "recommended_bs": 8,
+      "peak_allocated_gb": 27.413,
+      "peak_reserved_gb": 28.248,
+      "step_time_ms": 14482.58,
+      "samples_per_sec": 0.55,
+      "init_lr": 0.00025,
+      "recommended_lr": 0.00020412,
+      "recommended_backbone_lr": 1.633e-05,
+      "total_iter": 20000,
+      "est_train_hours_1gpu": 80.46
+    },
+    {
+      "config": "04_V31_E2_WDSR_s42.yml",
+      "model_type": "UCANSequenceModel",
+      "init_bs": 12,
+      "recommended_bs": 11,
+      "peak_allocated_gb": 27.552,
+      "peak_reserved_gb": 28.889,
+      "step_time_ms": 11390.04,
+      "samples_per_sec": 0.97,
+      "init_lr": 0.00035,
+      "recommended_lr": 0.0003351,
+      "recommended_backbone_lr": null,
+      "total_iter": 20000,
+      "est_train_hours_1gpu": 63.28
+    },
+    {
+      "config": "05_V5_APStat_Best_s42.yml",
+      "model_type": "APStatSequenceModel",
+      "init_bs": 6,
+      "recommended_bs": 2,
+      "peak_allocated_gb": 24.559,
+      "peak_reserved_gb": 24.688,
+      "step_time_ms": 292.63,
+      "samples_per_sec": 6.83,
+      "init_lr": 0.00035,
+      "recommended_lr": 0.00020207,
+      "recommended_backbone_lr": 4.619e-05,
+      "total_iter": 30000,
+      "est_train_hours_1gpu": 2.44
+    }
+  ]
+}
