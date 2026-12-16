@@ -24,6 +24,7 @@ from basicsr.losses import build_loss
 from basicsr.losses.sar_loss import compute_synthetic_aperture_quality
 from basicsr.utils import get_root_logger
 from basicsr.utils.registry import MODEL_REGISTRY
+from basicsr.utils.sar_geometry import resolve_geometry_from_opt
 from .sequence_validation import SequenceDistributedValidationMixin
 from .sr_model import SRModel
 
@@ -103,7 +104,10 @@ class APStatSequenceModel(SequenceDistributedValidationMixin, SRModel):
         self.mse_loss_weight = float(train_opt.get('mse_loss_weight', 0.0))
         self.l_region_weight = float(train_opt.get('l_region_weight', 1.0))
         self.f4_frame_weight = float(train_opt.get('f4_frame_weight', 1.0))
-        self.aperture_length = float(train_opt.get('aperture_length', 600.0))
+        self.geom = resolve_geometry_from_opt(self.opt)
+        self.num_frames = self.geom.num_frames
+        self.center_frame = self.geom.center_frame
+        self.aperture_length = self.geom.aperture_length
 
         # 随机帧丢弃正则（默认 15% isolate_f4 + 10% 随机屏蔽 F0 或 F8 + 75% 完整 9 帧）
         self.rand_drop_isolate_prob = float(train_opt.get('rand_drop_isolate_prob', 0.15))
@@ -192,18 +196,25 @@ class APStatSequenceModel(SequenceDistributedValidationMixin, SRModel):
             )
 
     def _get_canonical_weights(self, width: int, device: torch.device, dtype: torch.dtype) -> torch.Tensor:
-        key = (width, self.aperture_length, str(device), str(dtype))
+        key = (width, self.num_frames, self.aperture_length, str(device), str(dtype))
         if key in self._weight_cache:
             return self._weight_cache[key]
-        weights = torch.ones((9, 1, 1, width), dtype=dtype, device=device)
+        weights = torch.ones((self.num_frames, 1, 1, width), dtype=dtype, device=device)
         if self.l_region_weight != 1.0:
-            fids = torch.arange(9, device=device, dtype=torch.long).unsqueeze(0)
+            fids = torch.arange(self.num_frames, device=device, dtype=torch.long).unsqueeze(0)
             q_ap = compute_synthetic_aperture_quality(
-                fids, width=width, aperture_length=self.aperture_length
+                fids,
+                width=width,
+                frame_width=self.geom.frame_width,
+                stride=self.geom.frame_step,
+                aperture_length=self.geom.aperture_length,
+                valid_margin=self.geom.valid_margin,
+                logic_length=self.geom.logic_length,
+                h_intervals=self.geom.h_intervals,
             ).squeeze(0).to(dtype=dtype)
             weights = 1.0 + (self.l_region_weight - 1.0) * (1.0 - q_ap)
         if self.f4_frame_weight != 1.0:
-            weights[4] = weights[4] * self.f4_frame_weight
+            weights[self.center_frame] = weights[self.center_frame] * self.f4_frame_weight
         weights = weights / weights.mean()
         self._weight_cache[key] = weights
         return weights
@@ -229,9 +240,9 @@ class APStatSequenceModel(SequenceDistributedValidationMixin, SRModel):
         rng = random.Random(seed_val)
         u = rng.random()
         if u < self.rand_drop_isolate_prob:
-            return [0, 1, 2, 3, 5, 6, 7, 8], True
+            return [t for t in range(self.num_frames) if t != self.center_frame], True
         if u < self.rand_drop_isolate_prob + self.rand_drop_edge_prob:
-            return ([0] if rng.random() < 0.5 else [8]), False
+            return ([0] if rng.random() < 0.5 else [self.num_frames - 1]), False
         return None, False
 
     def feed_data(self, data):

@@ -10,12 +10,17 @@ import torch.utils.data as data
 
 from basicsr.utils import img2tensor
 from basicsr.utils.registry import DATASET_REGISTRY
+from basicsr.utils.sar_geometry import (
+    LEGACY_H_INTERVALS,
+    LEGACY_LOGIC_LENGTH,
+    resolve_sar_geometry,
+)
 
 # 基于 SAR Dataset Transformer 源码推导的 0-based 逻辑宽度 1536 上精确 H/L 掩膜：
 #   full_mask[1..856] 与 [1369..2224] 为 H，结合 sar_image_roi_indices 起始偏移 344，
 #   对应 0-based 全局列 [0, 513) 与 [1025, 1536) 为 H，[513, 1025) 为 L。
-DEFAULT_LOGIC_LENGTH = 1536
-DEFAULT_H_INTERVALS = ((0, 513), (1025, 1536))
+DEFAULT_LOGIC_LENGTH = int(LEGACY_LOGIC_LENGTH)
+DEFAULT_H_INTERVALS = LEGACY_H_INTERVALS
 
 
 def compute_grid_quality_tensor(
@@ -64,18 +69,39 @@ class SARSequenceDataset(data.Dataset):
         super().__init__()
         self.opt = opt
         self.phase = opt['phase']
+        # 解析通用序列几何（缺省严格回退至旧 9×512×512 / step=128 / grid_w=4 协议）
+        self.geom = resolve_sar_geometry(
+            num_frames=opt.get('num_frames'),
+            frame_height=opt.get('frame_height'),
+            frame_width=opt.get('frame_width'),
+            frame_step=opt.get('frame_step'),
+            grid_w=opt.get('grid_w'),
+            logic_length=opt.get('logic_length'),
+            valid_margin=opt.get('valid_margin'),
+            aperture_length=opt.get('aperture_length'),
+            h_intervals=opt.get('h_intervals'),
+        )
+        self.num_frames = self.geom.num_frames
+        self.frame_height = self.geom.frame_height
+        self.frame_width = self.geom.frame_width
+        self.frame_step = self.geom.frame_step
+
         self.crop_height = opt.get('crop_height')
         if self.phase == 'train':
             if self.crop_height is None:
-                self.crop_height = 64
-            if not isinstance(self.crop_height, int) or not 1 <= self.crop_height <= 512:
-                raise ValueError(f'crop_height must be an integer in [1, 512], got {self.crop_height}')
+                self.crop_height = 64 if self.frame_height == 512 else self.frame_height
+            if not isinstance(self.crop_height, int) or not 1 <= self.crop_height <= self.frame_height:
+                raise ValueError(
+                    f'crop_height must be an integer in [1, {self.frame_height}], got {self.crop_height}'
+                )
         elif self.crop_height is not None:
-            if not isinstance(self.crop_height, int) or not 1 <= self.crop_height <= 512:
-                raise ValueError(f'crop_height must be None or in [1, 512], got {self.crop_height}')
+            if not isinstance(self.crop_height, int) or not 1 <= self.crop_height <= self.frame_height:
+                raise ValueError(
+                    f'crop_height must be None or in [1, {self.frame_height}], got {self.crop_height}'
+                )
 
         self.grid_h = int(opt.get('grid_h', 4))
-        self.grid_w = int(opt.get('grid_w', 4))
+        self.grid_w = self.geom.grid_w
         self.deterministic_crop_seed = opt.get('deterministic_crop_seed')
         self.enable_sar_flip_aug = bool(opt.get('enable_sar_flip_aug', False))
         self.enable_range_flip = bool(opt.get('enable_range_flip', False))
@@ -114,7 +140,7 @@ class SARSequenceDataset(data.Dataset):
                     raise FileNotFoundError(f'Sequence directory not found: {root / sequence_name}')
             lq_paths = []
             gt_paths = []
-            for frame_idx in range(9):
+            for frame_idx in range(self.num_frames):
                 filename = f'{frame_idx:03d}.png'
                 p_lq = root_lq / sequence_name / filename
                 p_gt = root_gt / sequence_name / filename
@@ -125,10 +151,15 @@ class SARSequenceDataset(data.Dataset):
                 gt_paths.append(str(p_gt))
             self.sequences.append((sequence_name, lq_paths, gt_paths))
 
-        # 固定 9 帧的帧编号与静态 H/L 质量标签
-        self.base_frame_ids = torch.arange(9, dtype=torch.long)
+        # 序列帧编号与静态 H/L 质量标签（按当前几何自动计算）
+        self.base_frame_ids = torch.arange(self.num_frames, dtype=torch.long)
         self.base_token_quality = compute_grid_quality_tensor(
-            self.base_frame_ids, grid_h=self.grid_h, grid_w=self.grid_w
+            self.base_frame_ids,
+            grid_h=self.grid_h,
+            grid_w=self.grid_w,
+            frame_width=self.frame_width,
+            stride=self.frame_step,
+            h_intervals=self.geom.h_intervals,
         )
 
     def set_epoch(self, epoch: int):
@@ -136,11 +167,11 @@ class SARSequenceDataset(data.Dataset):
         self.epoch = int(epoch)
 
     def _select_crop_top(self, index: int) -> int:
-        if self.crop_height is None or self.crop_height == 512:
+        if self.crop_height is None or self.crop_height == self.frame_height:
             return 0
-        max_top = 512 - self.crop_height
+        max_top = self.frame_height - self.crop_height
         if self.deterministic_crop_seed is not None:
-            # 绑定 seed、epoch 与序列索引，保证同 seed 下 A/B/C/D1/D0 的样本裁剪计划逐项一致。
+            # 绑定 seed、epoch 与序列索引，保证同 seed 下各模型样本裁剪计划逐项一致。
             seed_val = (int(self.deterministic_crop_seed) * 1000003 + self.epoch * 1009 + index) & 0xFFFFFFFFFFFFFFFF
             return random.Random(seed_val).randint(0, max_top)
         return random.randint(0, max_top)
@@ -148,26 +179,27 @@ class SARSequenceDataset(data.Dataset):
     def __getitem__(self, index):
         sequence_name, lq_paths, gt_paths = self.sequences[index]
         crop_top = self._select_crop_top(index) if self.phase == 'train' or self.crop_height is not None else 0
-        crop_height = self.crop_height if self.crop_height is not None else 512
+        crop_height = self.crop_height if self.crop_height is not None else self.frame_height
 
         lq_frames = []
         gt_frames = []
+        expected_shape = (self.frame_height, self.frame_width)
         for p_lq, p_gt in zip(lq_paths, gt_paths):
             img_lq = cv2.imread(p_lq, cv2.IMREAD_GRAYSCALE)
             img_gt = cv2.imread(p_gt, cv2.IMREAD_GRAYSCALE)
             for img, path in ((img_lq, p_lq), (img_gt, p_gt)):
                 if img is None:
                     raise ValueError(f'Cannot decode SAR image: {path}')
-                if img.shape != (512, 512):
-                    raise ValueError(f'Expected image shape (512, 512), got {img.shape}: {path}')
-            if crop_height < 512:
+                if img.shape != expected_shape:
+                    raise ValueError(f'Expected image shape {expected_shape}, got {img.shape}: {path}')
+            if crop_height < self.frame_height:
                 img_lq = img_lq[crop_top:crop_top + crop_height, :]
                 img_gt = img_gt[crop_top:crop_top + crop_height, :]
             lq_frames.append(img2tensor(np.ascontiguousarray(img_lq[:, :, None]), bgr2rgb=False).div_(255.0))
             gt_frames.append(img2tensor(np.ascontiguousarray(img_gt[:, :, None]), bgr2rgb=False).div_(255.0))
 
-        lq_seq = torch.stack(lq_frames, dim=0)  # [9, 1, H, 512]
-        gt_seq = torch.stack(gt_frames, dim=0)  # [9, 1, H, 512]
+        lq_seq = torch.stack(lq_frames, dim=0)  # [T, 1, H, W]
+        gt_seq = torch.stack(gt_frames, dim=0)  # [T, 1, H, W]
 
         # 可选物理对称翻转增强（默认 false，零侵入既有配置）
         if self.phase == 'train' and (self.enable_sar_flip_aug or self.enable_range_flip):
@@ -204,7 +236,14 @@ class SARSequenceDataset(data.Dataset):
             from basicsr.losses.sar_loss import compute_synthetic_aperture_quality
 
             item['q_ap'] = compute_synthetic_aperture_quality(
-                self.base_frame_ids.unsqueeze(0), width=512
+                self.base_frame_ids.unsqueeze(0),
+                width=self.frame_width,
+                frame_width=self.frame_width,
+                stride=self.frame_step,
+                aperture_length=self.geom.aperture_length,
+                valid_margin=self.geom.valid_margin,
+                logic_length=self.geom.logic_length,
+                h_intervals=self.geom.h_intervals,
             ).squeeze(0)
         return item
 

@@ -1,0 +1,80 @@
+{
+  "q2": {
+    "group": "A_avg2p0",
+    "mode": "fixed_q",
+    "dataset_key": "range_2d_sft_q2_s0_fr1p3_fa0p4_phi0_lp0p99_hp99p9_roi600",
+    "archive_found": "range_2d_sft_q2_s0_fr1p3_fa0p4_phi0_lp0p99_hp99p9_roi600.tar.gz",
+    "configs": [
+      "options/SAR/33_step32_128/q2/01_A_init_s42.yml",
+      "options/SAR/33_step32_128/q2/02_V5_Single_s42.yml",
+      "options/SAR/33_step32_128/q2/03_V2_HLR_v2_s42.yml",
+      "options/SAR/33_step32_128/q2/04_V31_E2_WDSR_s42.yml",
+      "options/SAR/33_step32_128/q2/05_V5_APStat_Best_s42.yml"
+    ]
+  },
+  "qh2p5_ql1p5": {
+    "group": "A_avg2p0",
+    "mode": "hlh",
+    "dataset_key": "range_2d_sft_qh2p5_ql1p5_s1_fr0p9_fa0p5_phi0_lp0p99_hp99p9_roi600_eb64",
+    "archive_found": "range_2d_sft_qh2p5_ql1p5_s1_fr0p9_fa0p5_phi0_lp0p99_hp99p9_roi600_eb64.tar.gz",
+    "configs": [
+      "options/SAR/33_step32_128/qh2p5_ql1p5/01_A_init_s42.yml",
+      "options/SAR/33_step32_128/qh2p5_ql1p5/02_V5_Single_s42.yml",
+      "options/SAR/33_step32_128/qh2p5_ql1p5/03_V2_HLR_v2_s42.yml",
+      "options/SAR/33_step32_128/qh2p5_ql1p5/04_V31_E2_WDSR_s42.yml",
+      "options/SAR/33_step32_128/qh2p5_ql1p5/05_V5_APStat_Best_s42.yml"
+    ]
+  },
+  "q2p5": {
+    "group": "B_avg2p5",
+    "mode": "fixed_q",
+    "dataset_key": "range_2d_sft_q2p5_sm1_fr1p6_fa0p35_phi0_lp0p99_hp99p9_roi600",
+    "archive_found": "range_2d_sft_q2p5_sm1_fr1p6_fa0p35_phi0_lp0p99_hp99p9_roi600.tar.gz",
+    "configs": [
+      "options/SAR/33_step32_128/q2p5/01_A_init_s42.yml",
+      "options/SAR/33_step32_128/q2p5/02_V5_Single_s42.yml",
+      "options/SAR/33_step32_128/q2p5/03_V2_HLR_v2_s42.yml",
+      "options/SAR/33_step32_128/q2p5/04_V31_E2_WDSR_s42.yml",
+      "options/SAR/33_step32_128/q2p5/05_V5_APStat_Best_s42.yml"
+    ]
+  },
+  "qh3_ql2": {
+    "group": "B_avg2p5",
+    "mode": "hlh",
+    "dataset_key": "range_2d_sft_qh3_ql2_sm1_fr1p3_fa0p2_phi0_lp0p99_hp99p9_roi600_eb64",
+    "archive_found": "range_2d_sft_qh3_ql2_sm1_fr1p3_fa0p2_phi0_lp0p99_hp99p9_roi600_eb64.tar.gz",
+    "configs": [
+      "options/SAR/33_step32_128/qh3_ql2/01_A_init_s42.yml",
+      "options/SAR/33_step32_128/qh3_ql2/02_V5_Single_s42.yml",
+      "options/SAR/33_step32_128/qh3_ql2/03_V2_HLR_v2_s42.yml",
+      "options/SAR/33_step32_128/qh3_ql2/04_V31_E2_WDSR_s42.yml",
+      "options/SAR/33_step32_128/qh3_ql2/05_V5_APStat_Best_s42.yml"
+    ]
+  },
+  "q3": {
+    "group": "C_avg3p0",
+    "mode": "fixed_q",
+    "dataset_key": "range_2d_sft_q3_sm2_fr1p4_fa0p2_phi0_lp0p99_hp99p9_roi600",
+    "archive_found": "range_2d_sft_q3_sm2_fr1p4_fa0p2_phi0_lp0p99_hp99p9_roi600.tar.gz",
+    "configs": [
+      "options/SAR/33_step32_128/q3/01_A_init_s42.yml",
+      "options/SAR/33_step32_128/q3/02_V5_Single_s42.yml",
+      "options/SAR/33_step32_128/q3/03_V2_HLR_v2_s42.yml",
+      "options/SAR/33_step32_128/q3/04_V31_E2_WDSR_s42.yml",
+      "options/SAR/33_step32_128/q3/05_V5_APStat_Best_s42.yml"
+    ]
+  },
+  "qh4_ql2": {
+    "group": "C_avg3p0",
+    "mode": "hlh",
+    "dataset_key": "range_2d_sft_qh4_ql2_sm1_fr1p3_fa0p5_phi0_lp0p99_hp99p9_roi600_eb64",
+    "archive_found": "range_2d_sft_qh4_ql2_sm1_fr1p3_fa0p5_phi0_lp0p99_hp99p9_roi600_eb64.tar.gz",
+    "configs": [
+      "options/SAR/33_step32_128/qh4_ql2/01_A_init_s42.yml",
+      "options/SAR/33_step32_128/qh4_ql2/02_V5_Single_s42.yml",
+      "options/SAR/33_step32_128/qh4_ql2/03_V2_HLR_v2_s42.yml",
+      "options/SAR/33_step32_128/qh4_ql2/04_V31_E2_WDSR_s42.yml",
+      "options/SAR/33_step32_128/qh4_ql2/05_V5_APStat_Best_s42.yml"
+    ]
+  }
+}

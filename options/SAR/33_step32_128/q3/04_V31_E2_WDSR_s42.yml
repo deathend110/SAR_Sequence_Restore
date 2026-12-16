@@ -1,0 +1,220 @@
+# 33_step32_128 [q3|fixed_q] #4: V3.1best (V31_E2_WDSR)
+name: 33_step32_128_q3_04_v31_e2_wdsr_s42
+model_type: UCANSequenceModel
+scale: 1
+num_gpu: 1
+manual_seed: 42
+datasets:
+  train:
+    name: sar_seq_train
+    type: SARSequenceDataset
+    dataroot_lq: /data/home/dg007034/dataset_range_2dsft_seg512_step32_stride480_128x128/unpacked/range_2d_sft_q3_sm2_fr1p4_fa0p2_phi0_lp0p99_hp99p9_roi600/LQ
+    dataroot_gt: /data/home/dg007034/dataset_range_2dsft_seg512_step32_stride480_128x128/unpacked/GT
+    split_file: docs/33_step32_128/splits/train.txt
+    crop_height: 128
+    deterministic_crop_seed: 42
+    enable_sar_flip_aug: true
+    grid_h: 4
+    use_shuffle: true
+    num_worker_per_gpu: 6
+    batch_size_per_gpu: 12
+    dataset_enlarge_ratio: 1
+    prefetch_mode: null
+    num_frames: 33
+    frame_height: 128
+    frame_width: 128
+    frame_step: 8
+    grid_w: 16
+    logic_length: 384.0
+    valid_margin: 86.0
+    aperture_length: 150.0
+    h_intervals: &id001
+    - - 0
+      - 128
+    - - 256
+      - 384
+  val:
+    name: sar_seq_val
+    type: SARSequenceDataset
+    dataroot_lq: /data/home/dg007034/dataset_range_2dsft_seg512_step32_stride480_128x128/unpacked/range_2d_sft_q3_sm2_fr1p4_fa0p2_phi0_lp0p99_hp99p9_roi600/LQ
+    dataroot_gt: /data/home/dg007034/dataset_range_2dsft_seg512_step32_stride480_128x128/unpacked/GT
+    split_file: docs/33_step32_128/splits/val.txt
+    crop_height: null
+    grid_h: 4
+    num_frames: 33
+    frame_height: 128
+    frame_width: 128
+    frame_step: 8
+    grid_w: 16
+    logic_length: 384.0
+    valid_margin: 86.0
+    aperture_length: 150.0
+    h_intervals: *id001
+network_g:
+  type: UCANSequence
+  backbone_opt:
+    type: UCAN
+    upscale: 1
+    in_chans: 1
+    img_size: 128
+    embed_dim: 48
+    window_size: 16
+    img_range: 1.0
+    mlp_ratio: 1.0
+    conv_depth: 5
+    share:
+    - N
+    - F
+    - N
+    - F
+    mhsa_num_heads: 2
+    dfl_num_heads: 1
+    use_checkpoint: false
+    upsampler: null
+    resi_connection: 1conv
+    lksa_gate_gamma: 4.0
+  token_opt: null
+  hlr_opt: null
+  v3_opt:
+    enabled: true
+    freeze_encoder_forever: true
+    causal_mode: full
+    num_frames: 33
+    frame_height: 128
+    frame_width: 128
+    frame_step: 8
+    grid_w: 16
+    logic_length: 384.0
+    valid_margin: 86.0
+    aperture_length: 150.0
+    h_intervals: *id001
+    dec_adapt_opt:
+      enabled: false
+      tune_tail_conv: false
+    stage1_opt:
+      enabled: true
+      strip_dim: 96
+      num_heads: 4
+      num_layers: 2
+      num_intensity_bins: 6
+      freq_bins_y: 8
+      freq_bins_x: 8
+      enable_overlap_gate: true
+      spectral_aperture_gate: true
+      mask_single_view_overlap: true
+    stage2_opt:
+      enabled: true
+      subband_dim: 96
+      num_heads: 4
+      coarse_block_size: 4
+      fine_pool_size: 2
+      top_k_blocks: 6
+      h_quality_threshold: 0.75
+      query_quality_max: 0.92
+      attn_temperature: 0.5
+      use_diff_attn: true
+      use_proto_bank: false
+      num_protos: 64
+      differentiable_routing: true
+      dedup_ground_hbank: true
+      decoupled_proto_gate: true
+      peak_preserving_fine: true
+  train_frame_chunk_size: 0
+  eval_frame_batch_size: 33
+path:
+  pretrain_backbone_g: experiments/33_step32_128_q3_01_a_init_s42/models/net_g_best_psnr.pth
+  strict_load_g: true
+  param_key_g: params_ema
+  resume_state: null
+train:
+  total_iter: 20000
+  warmup_iter: 400
+  ema_decay: 0.999
+  ema_warmup: true
+  amp_dtype: bf16
+  freeze_backbone_iters: 0
+  grad_clip_norm: 1.0
+  mse_loss_weight: 2.0
+  l_region_weight: 1.0
+  f4_frame_weight: 1.0
+  spatial_weight_mode: aperture
+  overlap_consistency_weight: 0.0
+  grad_loss_weight: 0.0
+  ssim_loss_weight: 0.0
+  optim_g:
+    type: Adam
+    lr: 0.00035
+    weight_decay: 0
+    betas:
+    - 0.9
+    - 0.99
+  scheduler:
+    type: CosineAnnealingRestartLR
+    periods:
+    - 20000
+    restart_weights:
+    - 1
+    eta_min: 1.0e-06
+  pixel_opt:
+    type: CharbonnierLoss
+    loss_weight: 1.0
+    reduction: mean
+    eps: 1.0e-09
+  extra_losses:
+  - type: DirectionalOverlapLoss
+    log_key: l_dir_overlap
+    loss_weight: 0.05
+    symmetric: true
+    num_frames: 33
+    frame_height: 128
+    frame_width: 128
+    frame_step: 8
+    grid_w: 16
+    logic_length: 384.0
+    valid_margin: 86.0
+    aperture_length: 150.0
+    h_intervals: *id001
+  num_frames: 33
+  frame_height: 128
+  frame_width: 128
+  frame_step: 8
+  grid_w: 16
+  logic_length: 384.0
+  valid_margin: 86.0
+  aperture_length: 150.0
+  h_intervals: *id001
+val:
+  val_freq: 20000
+  val_iters:
+  - 4000
+  - 8000
+  - 12000
+  - 16000
+  - 20000
+  save_img: false
+  pbar: false
+  metrics:
+    psnr:
+      type: calculate_psnr
+      crop_border: 0
+      test_y_channel: false
+    ssim:
+      type: calculate_ssim
+      crop_border: 0
+      test_y_channel: false
+logger:
+  print_freq: 200
+  save_checkpoint_freq: 20000
+  save_checkpoint_iters:
+  - 4000
+  - 8000
+  - 12000
+  - 16000
+  - 20000
+  use_tb_logger: true
+  wandb:
+    project: null
+    resume_id: null
+dist_params:
+  backend: nccl
+  port: 29744

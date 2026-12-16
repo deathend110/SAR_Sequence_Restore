@@ -35,6 +35,7 @@ from basicsr.archs.apstat_seq_modules import (
 from basicsr.archs.arch_util import trunc_normal_
 from basicsr.archs.ucan_v3_modules import OrthoSepSpectralMod, compute_aperture_priors
 from basicsr.utils.registry import ARCH_REGISTRY
+from basicsr.utils.sar_geometry import resolve_sar_geometry
 
 
 class _ChannelLayerNorm2d(nn.Module):
@@ -419,7 +420,7 @@ class APStatFormer(nn.Module):
         use_ap_adaln: bool = True,
         zero_ap_adaln_cond: bool = False,
         adaln_hidden: int = 16,
-        aperture_length: float = 600.0,
+        aperture_length: float | None = None,
         use_scene_stat: bool = False,
         scene_stat_opt: dict | None = None,
         use_slot_dict: bool = False,
@@ -430,6 +431,14 @@ class APStatFormer(nn.Module):
         num_intensity_bins: int = 6,
         freq_bins_y: int = 8,
         freq_bins_x: int = 8,
+        num_frames: int | None = None,
+        grid_w: int | None = None,
+        frame_height: int | None = None,
+        frame_width: int | None = None,
+        frame_step: int | None = None,
+        valid_margin: float | None = None,
+        logic_length: float | None = None,
+        h_intervals: tuple[tuple[int, int], ...] | list[list[int]] | None = None,
     ):
         super().__init__()
         if len(channels) != 4 or len(num_blocks) != 4 or len(heads) != 4:
@@ -438,6 +447,17 @@ class APStatFormer(nn.Module):
         if deep_block_type not in ('ortho_axial_rope', 'ortho_axial_nope', 'pure_mdta'):
             raise ValueError(f'Unsupported deep_block_type: {deep_block_type}')
 
+        self.geom = resolve_sar_geometry(
+            num_frames=num_frames,
+            frame_height=frame_height,
+            frame_width=frame_width,
+            frame_step=frame_step,
+            grid_w=grid_w,
+            logic_length=logic_length,
+            valid_margin=valid_margin,
+            aperture_length=aperture_length,
+            h_intervals=h_intervals,
+        )
         self.in_chans = int(in_chans)
         self.channels = tuple(int(c) for c in channels)
         self.num_blocks = tuple(int(b) for b in num_blocks)
@@ -447,7 +467,9 @@ class APStatFormer(nn.Module):
         self.deep_block_type = deep_block_type
         self.use_ap_adaln = bool(use_ap_adaln)
         self.zero_ap_adaln_cond = bool(zero_ap_adaln_cond)
-        self.aperture_length = float(aperture_length)
+        self.aperture_length = self.geom.aperture_length
+        self.num_frames = self.geom.num_frames
+        self.grid_w = self.geom.grid_w
         self.use_scene_stat = bool(use_scene_stat)
         self.use_slot_dict = bool(use_slot_dict)
         self.causal_mode = str(causal_mode).lower()
@@ -497,12 +519,16 @@ class APStatFormer(nn.Module):
         self.latent_pre = nn.ModuleList([
             _make_deep_block(c4, h4, enc_cond_dim) for _ in range(b4_pre)
         ])
-        self.intra_stat = IntraSceneStatEncoder(in_ch=c4, d_scene=self.d_scene, grid_w=4, hidden_dim=64)
+        self.intra_stat = IntraSceneStatEncoder(in_ch=c4, d_scene=self.d_scene, grid_w=self.grid_w, hidden_dim=64)
 
         if self.use_scene_stat:
             ss_cfg = dict(scene_stat_opt or {})
             ss_cfg.setdefault('causal_mode', self.causal_mode)
             ss_cfg.setdefault('blind_mode', self.blind_mode)
+            ss_cfg.setdefault('num_frames', self.num_frames)
+            ss_cfg.setdefault('grid_w', self.grid_w)
+            ss_cfg.setdefault('frame_width', self.geom.frame_width)
+            ss_cfg.setdefault('frame_step', self.geom.frame_step)
             self.scene_stat = SceneStatAdaLN(in_ch=c4, d_scene=self.d_scene, **ss_cfg)
         else:
             self.scene_stat = None
@@ -659,12 +685,17 @@ class APStatFormer(nn.Module):
             if fids.ndim == 1:
                 fids = fids.unsqueeze(1)
 
-        # 1. 构造全分辨率 600px 合成孔径先验 P_ap = [q_ap, |d_g q_ap|, q_raw] -> [B, T, 3, 1, W]
+        # 1. 构造全分辨率合成孔径先验 P_ap = [q_ap, |d_g q_ap|, q_raw] -> [B, T, 3, 1, W]
         p_ap, q_ap, _ = compute_aperture_priors(
             frame_ids=fids,
             width=width,
             token_quality=token_quality,
-            aperture_length=self.aperture_length,
+            aperture_length=self.geom.aperture_length,
+            frame_width=self.geom.frame_width,
+            stride=self.geom.frame_step,
+            valid_margin=self.geom.valid_margin,
+            logic_length=self.geom.logic_length,
+            h_intervals=self.geom.h_intervals,
             use_step_only=False,
         )
         n_bt = bsz * t_count
@@ -719,7 +750,7 @@ class APStatFormer(nn.Module):
         else:
             slots, has_h_slot = None, None
 
-        p_scene_flat = p_scene.reshape(n_bt, 4, self.d_scene).permute(0, 2, 1)  # [N, D, 4]
+        p_scene_flat = p_scene.reshape(n_bt, self.grid_w, self.d_scene).permute(0, 2, 1)  # [N, D, grid_w]
 
         # 4. Latent_Post & Decoder (全层 AdaLN-Zero 注入 p_scene + 孔径门控 Skip)
         lat_post = self._run_blocks(

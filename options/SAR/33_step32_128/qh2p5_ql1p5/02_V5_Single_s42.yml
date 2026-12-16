@@ -1,0 +1,179 @@
+# 33_step32_128 [qh2p5_ql1p5|hlh] #2: V5_Single (APStatFormer 单帧底座)
+name: 33_step32_128_qh2p5_ql1p5_02_v5_single_s42
+model_type: APStatSingleModel
+scale: 1
+num_gpu: 1
+manual_seed: 42
+datasets:
+  train:
+    name: sar_single_train
+    type: SARSingleDataset
+    dataroot_lq: /data/home/dg007034/dataset_range_2dsft_seg512_step32_stride480_128x128/unpacked/range_2d_sft_qh2p5_ql1p5_s1_fr0p9_fa0p5_phi0_lp0p99_hp99p9_roi600_eb64/LQ
+    dataroot_gt: /data/home/dg007034/dataset_range_2dsft_seg512_step32_stride480_128x128/unpacked/GT
+    split_file: docs/33_step32_128/splits/train.txt
+    crop_height: 128
+    crop_width: 128
+    enable_sar_flip_aug: true
+    enable_range_flip: false
+    return_aperture_prior: false
+    use_shuffle: true
+    num_worker_per_gpu: 6
+    batch_size_per_gpu: 32
+    dataset_enlarge_ratio: 1
+    prefetch_mode: null
+    num_frames: 33
+    frame_height: 128
+    frame_width: 128
+    frame_step: 8
+    grid_w: 16
+    logic_length: 384.0
+    valid_margin: 86.0
+    aperture_length: 150.0
+    h_intervals: &id001
+    - - 0
+      - 128
+    - - 256
+      - 384
+  val:
+    name: sar_single_val
+    type: SARSingleDataset
+    dataroot_lq: /data/home/dg007034/dataset_range_2dsft_seg512_step32_stride480_128x128/unpacked/range_2d_sft_qh2p5_ql1p5_s1_fr0p9_fa0p5_phi0_lp0p99_hp99p9_roi600_eb64/LQ
+    dataroot_gt: /data/home/dg007034/dataset_range_2dsft_seg512_step32_stride480_128x128/unpacked/GT
+    split_file: docs/33_step32_128/splits/val.txt
+    num_frames: 33
+    frame_height: 128
+    frame_width: 128
+    frame_step: 8
+    grid_w: 16
+    logic_length: 384.0
+    valid_margin: 86.0
+    aperture_length: 150.0
+    h_intervals: *id001
+network_g:
+  type: APStatFormer
+  in_chans: 1
+  channels:
+  - 32
+  - 64
+  - 96
+  - 160
+  num_blocks:
+  - 2
+  - 3
+  - 3
+  - 4
+  heads:
+  - 2
+  - 4
+  - 4
+  - 8
+  ffn_expansion: 2.0
+  d_scene: 128
+  deep_block_type: ortho_axial_rope
+  use_ap_adaln: true
+  adaln_hidden: 16
+  use_scene_stat: false
+  use_slot_dict: false
+  causal_mode: full
+  blind_mode: false
+  ckpt_levels: []
+  num_frames: 33
+  frame_height: 128
+  frame_width: 128
+  frame_step: 8
+  grid_w: 16
+  logic_length: 384.0
+  valid_margin: 86.0
+  aperture_length: 150.0
+  h_intervals: *id001
+path:
+  pretrain_network_g: null
+  strict_load_g: true
+  param_key_g: params_ema
+  resume_state: null
+train:
+  total_iter: 100000
+  warmup_iter: 1000
+  ema_decay: 0.999
+  ema_warmup: true
+  amp_dtype: bf16
+  grad_accum_steps: 1
+  grad_clip_norm: 1.0
+  mse_loss_weight: 1.0
+  l_region_weight: 1.25
+  f4_frame_weight: 1.1
+  optim_g:
+    type: AdamW
+    lr: 0.00045
+    weight_decay: 0.0005
+    betas:
+    - 0.9
+    - 0.99
+  scheduler:
+    type: CosineAnnealingRestartLR
+    periods:
+    - 100000
+    restart_weights:
+    - 1
+    eta_min: 1.0e-06
+  pixel_opt:
+    type: CharbonnierLoss
+    loss_weight: 1.0
+    reduction: mean
+    eps: 1.0e-09
+  extra_losses:
+  - type: SWTLoss
+    log_key: l_swt
+    loss_weight: 0.018
+    wavelet: haar
+    levels: 2
+    loss_weight_ll: 0.0
+    loss_weight_lh: 1.0
+    loss_weight_hl: 1.0
+    loss_weight_hh: 1.0
+    use_spatial_weight: true
+  num_frames: 33
+  frame_height: 128
+  frame_width: 128
+  frame_step: 8
+  grid_w: 16
+  logic_length: 384.0
+  valid_margin: 86.0
+  aperture_length: 150.0
+  h_intervals: *id001
+val:
+  val_freq: 100000
+  val_iters:
+  - 20000
+  - 40000
+  - 60000
+  - 80000
+  - 100000
+  save_img: false
+  pbar: false
+  use_bf16_val: false
+  metrics:
+    psnr:
+      type: calculate_psnr
+      crop_border: 0
+      test_y_channel: false
+    ssim:
+      type: calculate_ssim
+      crop_border: 0
+      test_y_channel: false
+logger:
+  print_freq: 500
+  save_checkpoint_freq: 100000
+  save_checkpoint_iters:
+  - 20000
+  - 40000
+  - 60000
+  - 80000
+  - 100000
+  use_tb_logger: true
+  wandb:
+    project: null
+    resume_id: null
+dist_params:
+  backend: nccl
+  port: 29712

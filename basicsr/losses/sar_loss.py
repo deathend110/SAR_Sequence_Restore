@@ -15,6 +15,7 @@ from torch.nn import functional as F
 
 from basicsr.data.sar_sequence_dataset import DEFAULT_H_INTERVALS
 from basicsr.utils.registry import LOSS_REGISTRY
+from basicsr.utils.sar_geometry import resolve_sar_geometry
 from .loss_util import get_local_weights, get_refined_artifact_map, weight_reduce_loss
 from .structural_loss import _REDUCTION_MODES, ensure_loss_fp_precision
 
@@ -212,11 +213,19 @@ class DirectionalOverlapLoss(nn.Module):
     def __init__(
         self,
         loss_weight: float = 0.1,
-        aperture_length: float = 600.0,
+        aperture_length: float | None = None,
         criterion: str = 'charbonnier',
         eps: float = 1e-9,
         reduction: str = 'mean',
         symmetric: bool = False,
+        num_frames: int | None = None,
+        frame_height: int | None = None,
+        frame_width: int | None = None,
+        frame_step: int | None = None,
+        grid_w: int | None = None,
+        valid_margin: float | None = None,
+        logic_length: float | None = None,
+        h_intervals: tuple[tuple[int, int], ...] | list[list[int]] | None = None,
     ):
         super().__init__()
         if reduction not in ('mean', 'sum'):
@@ -224,11 +233,22 @@ class DirectionalOverlapLoss(nn.Module):
         if criterion not in ('l1', 'charbonnier'):
             raise ValueError(f'Unsupported criterion: {criterion}.')
         self.loss_weight = float(loss_weight)
-        self.aperture_length = float(aperture_length)
+        self.geom = resolve_sar_geometry(
+            num_frames=num_frames,
+            frame_height=frame_height,
+            frame_width=frame_width,
+            frame_step=frame_step,
+            grid_w=grid_w,
+            aperture_length=aperture_length,
+            valid_margin=valid_margin,
+            logic_length=logic_length,
+            h_intervals=h_intervals,
+        )
+        self.aperture_length = self.geom.aperture_length
         self.criterion = criterion
         self.eps = float(eps)
         self.reduction = reduction
-        # 均匀采样率对照（如全 Q=2）可开启对称双向重叠一致性，默认 False 保持原单向自蒸馏不变
+        # 均匀采样率对照（如固定 Q）可开启对称双向重叠一致性，默认 False 保持原单向自蒸馏不变
         self.symmetric = bool(symmetric)
 
     def _penalty(self, diff: torch.Tensor) -> torch.Tensor:
@@ -262,15 +282,22 @@ class DirectionalOverlapLoss(nn.Module):
         gather_idx = order.view(bsz, t_count, 1, 1, 1).expand_as(pred_seq)
         pred_ord = torch.gather(pred_seq, dim=1, index=gather_idx)
 
-        step_w = max(1, width // 4)
-        # 仅在确实物理相邻（fid_{i+1} - fid_i == 1）的帧对上计算 3/4 重叠区
+        step_w = self.geom.step_at_width(width)
+        # 仅在确实物理相邻（fid_{i+1} - fid_i == 1）的帧对上计算滑窗重叠区
         adj_valid = (fids_ord[:, 1:] - fids_ord[:, :-1]) == 1  # [B, T-1]
         if not adj_valid.any():
             return pred_seq.sum() * 0.0
 
         # 比较左帧与右帧的整帧合成孔径有效质量（帧内视野含更多 H 区的一侧作为教师）
         q_frame = compute_synthetic_aperture_quality(
-            fids_ord, width=width, aperture_length=self.aperture_length
+            fids_ord,
+            width=width,
+            frame_width=self.geom.frame_width,
+            stride=self.geom.frame_step,
+            aperture_length=self.geom.aperture_length,
+            valid_margin=self.geom.valid_margin,
+            logic_length=self.geom.logic_length,
+            h_intervals=self.geom.h_intervals,
         ).mean(dim=(2, 3, 4))  # [B, T]
         q_left = q_frame[:, :-1]
         q_right = q_frame[:, 1:]

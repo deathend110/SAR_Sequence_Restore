@@ -28,6 +28,7 @@ from basicsr.losses.sar_loss import compute_synthetic_aperture_quality
 from basicsr.metrics import calculate_metric
 from basicsr.utils import get_root_logger, imwrite, tensor2img
 from basicsr.utils.registry import MODEL_REGISTRY
+from basicsr.utils.sar_geometry import resolve_geometry_from_opt
 from .sr_model import SRModel
 
 
@@ -80,7 +81,10 @@ class APStatSingleModel(SRModel):
         self.mse_loss_weight = float(train_opt.get('mse_loss_weight', 0.0))
         self.l_region_weight = float(train_opt.get('l_region_weight', 1.0))
         self.f4_frame_weight = float(train_opt.get('f4_frame_weight', 1.0))
-        self.aperture_length = float(train_opt.get('aperture_length', 600.0))
+        self.geom = resolve_geometry_from_opt(self.opt)
+        self.num_frames = self.geom.num_frames
+        self.center_frame = self.geom.center_frame
+        self.aperture_length = self.geom.aperture_length
         self._weight_cache: dict[tuple, torch.Tensor] = {}
 
         if train_opt.get('pixel_opt'):
@@ -115,19 +119,26 @@ class APStatSingleModel(SRModel):
         self.optimizers.append(self.optimizer_g)
 
     def _get_canonical_weights(self, width: int, device: torch.device, dtype: torch.dtype) -> torch.Tensor:
-        """构造并缓存标准 9 帧的 600px 合成孔径逐列权重图 [9, 1, 1, W]，均值归一化为 1.0。"""
-        key = (width, self.aperture_length, str(device), str(dtype))
+        """构造并缓存标准 T 帧的合成孔径逐列权重图 [T, 1, 1, W]，均值归一化为 1.0。"""
+        key = (width, self.num_frames, self.aperture_length, str(device), str(dtype))
         if key in self._weight_cache:
             return self._weight_cache[key]
-        weights = torch.ones((9, 1, 1, width), dtype=dtype, device=device)
+        weights = torch.ones((self.num_frames, 1, 1, width), dtype=dtype, device=device)
         if self.l_region_weight != 1.0:
-            fids = torch.arange(9, device=device, dtype=torch.long).unsqueeze(0)
+            fids = torch.arange(self.num_frames, device=device, dtype=torch.long).unsqueeze(0)
             q_ap = compute_synthetic_aperture_quality(
-                fids, width=width, aperture_length=self.aperture_length
+                fids,
+                width=width,
+                frame_width=self.geom.frame_width,
+                stride=self.geom.frame_step,
+                aperture_length=self.geom.aperture_length,
+                valid_margin=self.geom.valid_margin,
+                logic_length=self.geom.logic_length,
+                h_intervals=self.geom.h_intervals,
             ).squeeze(0).to(dtype=dtype)
             weights = 1.0 + (self.l_region_weight - 1.0) * (1.0 - q_ap)
         if self.f4_frame_weight != 1.0:
-            weights[4] = weights[4] * self.f4_frame_weight
+            weights[self.center_frame] = weights[self.center_frame] * self.f4_frame_weight
         weights = weights / weights.mean()
         self._weight_cache[key] = weights
         return weights
@@ -269,8 +280,9 @@ class APStatSingleModel(SRModel):
             num_workers=num_workers,
         )
 
-        frame_sums = torch.zeros((9, n_metrics), dtype=torch.float64, device=self.device)
-        frame_counts = torch.zeros((9, 1), dtype=torch.float64, device=self.device)
+        num_frames = int(getattr(dataset, 'num_frames', getattr(self, 'num_frames', 9)))
+        frame_sums = torch.zeros((num_frames, n_metrics), dtype=torch.float64, device=self.device)
+        frame_counts = torch.zeros((num_frames, 1), dtype=torch.float64, device=self.device)
         start = time.perf_counter()
         if rank == 0:
             logger.info(f'Start APStat single validation {dataset_name}: {len(dataset)} frames, {world_size} ranks.')
@@ -317,7 +329,7 @@ class APStatSingleModel(SRModel):
             for m_idx, name in enumerate(metric_names):
                 vals = [
                     packed[t, m_idx].item() / total_counts[t].item() if total_counts[t].item() > 0 else 0.0
-                    for t in range(9)
+                    for t in range(num_frames)
                 ]
                 per_frame_metrics[name] = vals
                 overall[name] = float(packed[:, m_idx].sum().item() / max(total_frames, 1))
@@ -331,7 +343,13 @@ class APStatSingleModel(SRModel):
                     self._update_best_metric_result(dataset_name, name, value, current_iter)
                 self._log_validation_metric_values(current_iter, dataset_name, tb_logger)
 
-                f_str = ' | '.join(f'F{t}:{per_frame_metrics[metric_names[0]][t]:.4f}' for t in range(9))
+                primary_vals = per_frame_metrics[metric_names[0]]
+                if num_frames <= 12:
+                    show_indices = list(range(num_frames))
+                else:
+                    center = (num_frames - 1) // 2
+                    show_indices = sorted({0, center // 2, center, center + (num_frames - 1 - center) // 2, num_frames - 1})
+                f_str = ' | '.join(f'F{t}:{primary_vals[t]:.4f}' for t in show_indices)
                 logger.info(f'Single per-frame {metric_names[0]} @ iter {current_iter}: {f_str}')
 
                 exp_root = self.opt['path'].get('experiments_root')

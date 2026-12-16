@@ -109,13 +109,17 @@ class SequenceDistributedValidationMixin:
             num_workers=num_workers,
         )
 
-        # 每个帧位置 t=0..8 分别累计指标和与计数
-        frame_sums = torch.zeros((9, n_metrics), dtype=torch.float64, device=self.device)
-        frame_counts = torch.zeros((9, 1), dtype=torch.float64, device=self.device)
+        # 按数据集帧数 T 动态分配每帧统计累加器（默认 9 帧，支持 33 帧等任意序列长度）
+        num_frames = int(getattr(dataset, 'num_frames', 9))
+        frame_sums = torch.zeros((num_frames, n_metrics), dtype=torch.float64, device=self.device)
+        frame_counts = torch.zeros((num_frames, 1), dtype=torch.float64, device=self.device)
 
         start = time.perf_counter()
         if rank == 0:
-            logger.info(f'Start sequence validation {dataset_name}: {len(dataset)} sequences ({len(dataset)*9} frames), {world_size} ranks.')
+            logger.info(
+                f'Start sequence validation {dataset_name}: {len(dataset)} sequences '
+                f'({len(dataset) * num_frames} frames), {world_size} ranks.'
+            )
 
         for seq_idx, val_data in enumerate(local_loader):
             seq_name = val_data['sequence_name'][0]
@@ -170,7 +174,7 @@ class SequenceDistributedValidationMixin:
             overall = {}
             for m_idx, name in enumerate(metric_names):
                 vals = []
-                for t in range(9):
+                for t in range(num_frames):
                     cnt_t = total_counts[t].item()
                     vals.append(packed[t, m_idx].item() / cnt_t if cnt_t > 0 else 0.0)
                 per_frame_metrics[name] = vals
@@ -185,10 +189,14 @@ class SequenceDistributedValidationMixin:
                     self._update_best_metric_result(dataset_name, name, value, current_iter)
                 self._log_validation_metric_values(current_iter, dataset_name, tb_logger)
 
-                # 记录逐帧汇总与 val_history.json，便于选权与报告绘制
-                f_str = ' | '.join(
-                    f'F{t}:{per_frame_metrics[metric_names[0]][t]:.4f}' for t in range(9)
-                )
+                # 记录逐帧汇总与 val_history.json，长序列在日志中打印关键锚帧以免刷屏
+                primary_vals = per_frame_metrics[metric_names[0]]
+                if num_frames <= 12:
+                    show_indices = list(range(num_frames))
+                else:
+                    center = (num_frames - 1) // 2
+                    show_indices = sorted({0, center // 2, center, center + (num_frames - 1 - center) // 2, num_frames - 1})
+                f_str = ' | '.join(f'F{t}:{primary_vals[t]:.4f}' for t in show_indices)
                 logger.info(f'Sequence per-frame {metric_names[0]} @ iter {current_iter}: {f_str}')
 
                 exp_root = self.opt['path'].get('experiments_root')

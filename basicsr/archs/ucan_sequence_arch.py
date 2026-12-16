@@ -48,10 +48,18 @@ class UCANSequence(nn.Module):
             if self.token_interaction is not None:
                 raise ValueError('token_opt and hlr_opt cannot both be enabled simultaneously')
             base_ch = backbone_opt.get('embed_dim', 48)
+            # 允许在 hlr_opt 顶层统一配置几何字段并自动下发给 Stage1/Stage2
+            hlr_geom_defaults = {
+                k: hlr_opt[k]
+                for k in ('num_frames', 'grid_w', 'frame_width', 'frame_step', 'h_intervals')
+                if k in hlr_opt and hlr_opt[k] is not None
+            }
             s1_cfg = dict(hlr_opt.get('stage1_opt') or {})
             if hlr_opt.get('stage1_enabled', True) and s1_cfg.get('enabled', True):
                 s1_cfg.pop('enabled', None)
                 s1_cfg.setdefault('in_ch', base_ch)
+                for gk, gv in hlr_geom_defaults.items():
+                    s1_cfg.setdefault(gk, gv)
                 self.stage1_hlr = Stage1CalibrationModule(**s1_cfg)
                 self.stage1_hlr.reset_zero_init_branches()
 
@@ -59,6 +67,8 @@ class UCANSequence(nn.Module):
             if hlr_opt.get('stage2_enabled', True) and s2_cfg.get('enabled', True):
                 s2_cfg.pop('enabled', None)
                 s2_cfg.setdefault('in_ch', base_ch)
+                for gk, gv in hlr_geom_defaults.items():
+                    s2_cfg.setdefault(gk, gv)
                 self.stage2_hlr = Stage2HLRetrievalModule(**s2_cfg)
                 self.stage2_hlr.reset_zero_init_branches()
 
@@ -74,8 +84,24 @@ class UCANSequence(nn.Module):
             self.v3_enabled = True
             self.freeze_encoder_forever = bool(v3_opt.get('freeze_encoder_forever', True))
             causal_mode = str(v3_opt.get('causal_mode', 'full')).lower()
-            aperture_length = float(v3_opt.get('aperture_length', 600.0))
+            aperture_length = v3_opt.get('aperture_length', None)
             base_ch = int(backbone_opt.get('embed_dim', 48))
+            v3_geom_defaults = {
+                k: v3_opt[k]
+                for k in (
+                    'num_frames',
+                    'grid_w',
+                    'frame_height',
+                    'frame_width',
+                    'frame_step',
+                    'valid_margin',
+                    'logic_length',
+                    'h_intervals',
+                )
+                if k in v3_opt and v3_opt[k] is not None
+            }
+            if aperture_length is not None:
+                v3_geom_defaults['aperture_length'] = float(aperture_length)
 
             dec_cfg = dict(v3_opt.get('dec_adapt_opt') or {})
             tune_tail_conv = bool(dec_cfg.pop('tune_tail_conv', True))
@@ -88,8 +114,9 @@ class UCANSequence(nn.Module):
             if s1_v3_cfg.get('enabled', True):
                 s1_v3_cfg.pop('enabled', None)
                 s1_v3_cfg.setdefault('in_ch', base_ch)
-                s1_v3_cfg.setdefault('aperture_length', aperture_length)
                 s1_v3_cfg.setdefault('causal_mode', causal_mode)
+                for gk, gv in v3_geom_defaults.items():
+                    s1_v3_cfg.setdefault(gk, gv)
                 self.stage1_v3 = AperturePhysicsCalibrator(**s1_v3_cfg)
                 self.stage1_v3.reset_zero_init_branches()
 
@@ -97,8 +124,10 @@ class UCANSequence(nn.Module):
             if s2_v3_cfg.get('enabled', True):
                 s2_v3_cfg.pop('enabled', None)
                 s2_v3_cfg.setdefault('in_ch', base_ch)
-                s2_v3_cfg.setdefault('aperture_length', aperture_length)
                 s2_v3_cfg.setdefault('causal_mode', causal_mode)
+                for gk, gv in v3_geom_defaults.items():
+                    if gk != 'grid_w':
+                        s2_v3_cfg.setdefault(gk, gv)
                 self.stage2_v3 = WaveletDiffSparseRetriever(**s2_v3_cfg)
                 self.stage2_v3.reset_zero_init_branches()
 

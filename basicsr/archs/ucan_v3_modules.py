@@ -22,6 +22,7 @@ import torch.nn.functional as F
 
 from basicsr.data.sar_sequence_dataset import DEFAULT_H_INTERVALS
 from basicsr.losses.sar_loss import compute_synthetic_aperture_quality
+from basicsr.utils.sar_geometry import resolve_sar_geometry
 from .arch_util import trunc_normal_
 
 
@@ -90,6 +91,7 @@ def compute_aperture_priors(
     stride: int = 128,
     valid_margin: float = 344.0,
     logic_length: float = 1536.0,
+    h_intervals: tuple[tuple[int, int], ...] = DEFAULT_H_INTERVALS,
     use_step_only: bool = False,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """计算 3 通道连续孔径物理先验 P_ap = [q_ap, |d_g q_ap|_norm, q_raw]。
@@ -120,7 +122,7 @@ def compute_aperture_priors(
         ).reshape(bsz, t_count, 1, 1, width).clamp(0.0, 1.0)
     else:
         q_raw = _indicator_h_extended(
-            g_centers, valid_margin=0.0, logic_length=logic_length
+            g_centers, valid_margin=0.0, logic_length=logic_length, h_intervals=h_intervals
         ).unsqueeze(2).unsqueeze(2)
 
     if use_step_only:
@@ -135,10 +137,15 @@ def compute_aperture_priors(
             aperture_length=aperture_length,
             valid_margin=valid_margin,
             logic_length=logic_length,
+            h_intervals=h_intervals,
         )
         half_ap = 0.5 * float(aperture_length)
-        ih_r = _indicator_h_extended(g_centers + half_ap, valid_margin=valid_margin, logic_length=logic_length)
-        ih_l = _indicator_h_extended(g_centers - half_ap, valid_margin=valid_margin, logic_length=logic_length)
+        ih_r = _indicator_h_extended(
+            g_centers + half_ap, valid_margin=valid_margin, logic_length=logic_length, h_intervals=h_intervals
+        )
+        ih_l = _indicator_h_extended(
+            g_centers - half_ap, valid_margin=valid_margin, logic_length=logic_length, h_intervals=h_intervals
+        )
         g_grad = (ih_r - ih_l).abs().unsqueeze(2).unsqueeze(2)
 
     p_ap = torch.cat([q_ap, g_grad, q_raw], dim=2)
@@ -700,20 +707,37 @@ class AperturePhysicsCalibrator(nn.Module):
         freq_bins_y: int = 8,
         freq_bins_x: int = 8,
         enable_overlap_gate: bool = True,
-        aperture_length: float = 600.0,
+        aperture_length: float | None = None,
         causal_mode: str = 'full',
         use_step_prior_linear_film: bool = False,
         spectral_aperture_gate: bool = False,
         mask_single_view_overlap: bool = False,
+        frame_height: int | None = None,
+        frame_width: int | None = None,
+        frame_step: int | None = None,
+        valid_margin: float | None = None,
+        logic_length: float | None = None,
+        h_intervals: tuple[tuple[int, int], ...] | list[list[int]] | None = None,
     ):
         super().__init__()
+        self.geom = resolve_sar_geometry(
+            num_frames=num_frames,
+            frame_height=frame_height,
+            frame_width=frame_width,
+            frame_step=frame_step,
+            grid_w=grid_w,
+            logic_length=logic_length,
+            valid_margin=valid_margin,
+            aperture_length=aperture_length,
+            h_intervals=h_intervals,
+        )
         self.in_ch = int(in_ch)
         self.strip_dim = int(strip_dim)
-        self.grid_w = int(grid_w)
-        self.num_frames = int(num_frames)
+        self.grid_w = self.geom.grid_w
+        self.num_frames = self.geom.num_frames
         self.use_step_prior_linear_film = bool(use_step_prior_linear_film)
         self.num_intensity_bins = 1 if self.use_step_prior_linear_film else int(num_intensity_bins)
-        self.aperture_length = float(aperture_length)
+        self.aperture_length = self.geom.aperture_length
         self.causal_mode = str(causal_mode).lower()
         if self.causal_mode not in ('full', 'causal_l1'):
             raise ValueError(f'Unsupported causal_mode: {self.causal_mode}')
@@ -817,7 +841,12 @@ class AperturePhysicsCalibrator(nn.Module):
             frame_ids=frame_ids,
             width=width,
             token_quality=token_quality,
-            aperture_length=self.aperture_length,
+            aperture_length=self.geom.aperture_length,
+            frame_width=self.geom.frame_width,
+            stride=self.geom.frame_step,
+            valid_margin=self.geom.valid_margin,
+            logic_length=self.geom.logic_length,
+            h_intervals=self.geom.h_intervals,
             use_step_only=self.use_step_prior_linear_film,
         )
 
@@ -1117,7 +1146,7 @@ class WaveletDiffSparseRetriever(nn.Module):
         use_diff_attn: bool = True,
         use_proto_bank: bool = True,
         num_protos: int = 64,
-        aperture_length: float = 600.0,
+        aperture_length: float | None = None,
         causal_mode: str = 'full',
         same_row_only: bool = False,
         use_bilinear_fallback: bool = False,
@@ -1126,8 +1155,27 @@ class WaveletDiffSparseRetriever(nn.Module):
         dedup_ground_hbank: bool = False,
         decoupled_proto_gate: bool = False,
         peak_preserving_fine: bool = False,
+        num_frames: int | None = None,
+        frame_height: int | None = None,
+        frame_width: int | None = None,
+        frame_step: int | None = None,
+        grid_w: int | None = None,
+        valid_margin: float | None = None,
+        logic_length: float | None = None,
+        h_intervals: tuple[tuple[int, int], ...] | list[list[int]] | None = None,
     ):
         super().__init__()
+        self.geom = resolve_sar_geometry(
+            num_frames=num_frames,
+            frame_height=frame_height,
+            frame_width=frame_width,
+            frame_step=frame_step,
+            grid_w=grid_w,
+            logic_length=logic_length,
+            valid_margin=valid_margin,
+            aperture_length=aperture_length,
+            h_intervals=h_intervals,
+        )
         self.in_ch = int(in_ch)
         self.subband_dim = int(subband_dim)
         self.num_heads = int(num_heads)
@@ -1142,7 +1190,7 @@ class WaveletDiffSparseRetriever(nn.Module):
         self.attn_temperature = float(attn_temperature)
         self.use_diff_attn = bool(use_diff_attn)
         self.use_proto_bank = bool(use_proto_bank)
-        self.aperture_length = float(aperture_length)
+        self.aperture_length = self.geom.aperture_length
         self.causal_mode = str(causal_mode).lower()
         self.same_row_only = bool(same_row_only)
         self.use_bilinear_fallback = bool(use_bilinear_fallback)
@@ -1440,7 +1488,16 @@ class WaveletDiffSparseRetriever(nn.Module):
         else:
             frame_ids = frame_ids.to(device=device, dtype=torch.long)
         if q_ap is None:
-            q_ap = compute_synthetic_aperture_quality(frame_ids, width=width, aperture_length=self.aperture_length)
+            q_ap = compute_synthetic_aperture_quality(
+                frame_ids,
+                width=width,
+                frame_width=self.geom.frame_width,
+                stride=self.geom.frame_step,
+                aperture_length=self.geom.aperture_length,
+                valid_margin=self.geom.valid_margin,
+                logic_length=self.geom.logic_length,
+                h_intervals=self.geom.h_intervals,
+            )
 
         # 按物理 frame_ids 升序重排，保证 H-Bank 构建与 Top-K 路由严格满足 9 帧置换等变性
         order = torch.argsort(frame_ids, dim=1)
@@ -1500,7 +1557,7 @@ class WaveletDiffSparseRetriever(nn.Module):
         q_blk = q_cols.expand(bsz, t_count, bh, bw).reshape(bsz, t_count, bh * bw)
         row_ids_1f = torch.arange(bh, device=device, dtype=torch.long).unsqueeze(1).expand(bh, bw).reshape(bh * bw)
         col_ids_1d = torch.arange(bw, device=device, dtype=torch.long)
-        step_bw = max(1, bw // 4)
+        step_bw = self.geom.step_at_width(bw)
 
         delta_batch_list = []
         alpha_acc = []

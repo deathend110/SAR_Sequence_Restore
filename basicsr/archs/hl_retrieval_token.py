@@ -7,6 +7,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from basicsr.data.sar_sequence_dataset import DEFAULT_H_INTERVALS
+from basicsr.utils.sar_geometry import resolve_sar_geometry
 from .arch_util import trunc_normal_
 
 
@@ -62,10 +63,19 @@ def _extract_strip_quality(
     frame_ids: torch.Tensor,
     token_quality: torch.Tensor | None,
     grid_w: int = 4,
+    frame_width: int = 512,
+    stride: int = 128,
+    h_intervals: tuple[tuple[int, int], ...] = DEFAULT_H_INTERVALS,
 ) -> torch.Tensor:
     """统一提取 [B, T, grid_w, 1] 条带质量，缺失时依据 frame_ids 物理坐标生成。"""
     if token_quality is None:
-        return _compute_strip_quality_from_ids(frame_ids, grid_w=grid_w)
+        return _compute_strip_quality_from_ids(
+            frame_ids,
+            grid_w=grid_w,
+            frame_width=frame_width,
+            stride=stride,
+            h_intervals=h_intervals,
+        )
 
     q = token_quality.to(device=frame_ids.device, dtype=torch.float32)
     if q.dim() == 5:
@@ -456,12 +466,22 @@ class Stage1CalibrationModule(nn.Module):
         num_freq_bands: int = 8,
         kaiming_conv_init: bool = False,
         causal_lookahead: int | None = None,
+        frame_width: int | None = None,
+        frame_step: int | None = None,
+        h_intervals: tuple[tuple[int, int], ...] | list[list[int]] | None = None,
     ):
         super().__init__()
+        self.geom = resolve_sar_geometry(
+            num_frames=num_frames,
+            frame_width=frame_width,
+            frame_step=frame_step,
+            grid_w=grid_w,
+            h_intervals=h_intervals,
+        )
         self.in_ch = in_ch
         self.token_dim = token_dim
-        self.grid_w = grid_w
-        self.num_frames = num_frames
+        self.grid_w = self.geom.grid_w
+        self.num_frames = self.geom.num_frames
         self.kaiming_conv_init = bool(kaiming_conv_init)
         if causal_lookahead is not None and int(causal_lookahead) < 0:
             raise ValueError(f'causal_lookahead must be >= 0 or None, got {causal_lookahead}')
@@ -529,7 +549,14 @@ class Stage1CalibrationModule(nn.Module):
         else:
             frame_ids = frame_ids.to(device=device, dtype=torch.long)
 
-        q_strip = _extract_strip_quality(frame_ids, token_quality, grid_w=self.grid_w)
+        q_strip = _extract_strip_quality(
+            frame_ids,
+            token_quality,
+            grid_w=self.grid_w,
+            frame_width=self.geom.frame_width,
+            stride=self.geom.frame_step,
+            h_intervals=self.geom.h_intervals,
+        )
         z_raw = self.tokenizer(u)  # [B, T, gw, D]
 
         col_ids = torch.arange(self.grid_w, dtype=torch.long, device=device).view(1, 1, self.grid_w).expand(bsz, t_count, self.grid_w)
@@ -712,13 +739,24 @@ class Stage2HLRetrievalModule(nn.Module):
         kaiming_conv_init: bool = False,
         gate_after_exit: bool = False,
         causal_lookahead: int | None = None,
+        frame_width: int | None = None,
+        frame_step: int | None = None,
+        grid_w: int | None = None,
+        h_intervals: tuple[tuple[int, int], ...] | list[list[int]] | None = None,
     ):
         super().__init__()
+        self.geom = resolve_sar_geometry(
+            num_frames=num_frames,
+            frame_width=frame_width,
+            frame_step=frame_step,
+            grid_w=grid_w,
+            h_intervals=h_intervals,
+        )
         self.in_ch = in_ch
         self.embed_dim = embed_dim
         self.num_heads = num_heads
         self.num_protos = num_protos
-        self.num_frames = num_frames
+        self.num_frames = self.geom.num_frames
         self.max_patch_cols = max_patch_cols
         self.use_upsample_norm = bool(use_upsample_norm)
         self.exit_bias = bool(exit_bias)
@@ -826,8 +864,14 @@ class Stage2HLRetrievalModule(nn.Module):
         bsz, t_count = frame_ids.shape
         device = frame_ids.device
 
-        # 根据物理帧号计算整帧 H 覆盖比例（0 与 8 为 1.0，1 与 7 为 0.75，4 为 0.0）
-        q_frame = _compute_strip_quality_from_ids(frame_ids, grid_w=4).mean(dim=(2, 3))  # [B, T]
+        # 根据物理帧号计算整帧 H 覆盖比例（按当前几何自动对齐）
+        q_frame = _compute_strip_quality_from_ids(
+            frame_ids,
+            grid_w=self.geom.grid_w,
+            frame_width=self.geom.frame_width,
+            stride=self.geom.frame_step,
+            h_intervals=self.geom.h_intervals,
+        ).mean(dim=(2, 3))  # [B, T]
         has_h = q_frame > 0.05
         if masked_frame_bool is not None:
             unmasked_h = has_h & (~masked_frame_bool)
@@ -852,8 +896,8 @@ class Stage2HLRetrievalModule(nn.Module):
             slot_valid = torch.where(need_swap.unsqueeze(1), swapped_valid, slot_valid)
             sel_fids = torch.gather(frame_ids, 1, top_pos)
 
-        # 右半侧锚点 fid >= 5 标记为 1，其余标记为 0
-        slot_anchor_side = (sel_fids >= 5).long()
+        # 右半侧锚点 fid >= right_anchor_min_fid（9 帧为 5，33 帧为 17）标记为 1，其余标记为 0
+        slot_anchor_side = (sel_fids >= self.geom.right_anchor_min_fid).long()
         return top_pos, slot_valid, slot_anchor_side
 
     def _upsample_retrieved(self, tokens_grid: torch.Tensor, target_hw: tuple[int, int]) -> torch.Tensor:
@@ -912,8 +956,14 @@ class Stage2HLRetrievalModule(nn.Module):
         slot_pos, slot_valid, slot_side = self._select_h_anchors(frame_ids, masked_frame_bool)
         sel_fids = torch.gather(frame_ids, 1, slot_pos)  # [B, 2]
 
-        # 计算锚点每个 8x8 物理块的 H 覆盖率，避免 fallback 帧（如 F1/F7）内的 L 块混入 H 词典
-        q_patch_h = _compute_pixel_quality_from_ids(sel_fids, width=wp).squeeze(2).squeeze(2) > 0.5  # [B, 2, Wp]
+        # 计算锚点每个 8x8 物理块的 H 覆盖率，避免 fallback 帧内的 L 块混入 H 词典
+        q_patch_h = _compute_pixel_quality_from_ids(
+            sel_fids,
+            width=wp,
+            frame_width=self.geom.frame_width,
+            stride=self.geom.frame_step,
+            h_intervals=self.geom.h_intervals,
+        ).squeeze(2).squeeze(2) > 0.5  # [B, 2, Wp]
         h_patch_valid = slot_valid.unsqueeze(-1).expand(bsz, 2, wp) & q_patch_h  # [B, 2, Wp]
         has_any_h = slot_valid.any(dim=1)  # [B]
 
@@ -1001,7 +1051,13 @@ class Stage2HLRetrievalModule(nn.Module):
         up_feat = self._upsample_retrieved(retrieved_grid, target_hw=(height, width))  # [B*T, 48, H, W]
 
         # 5. 逐像素物理质量非对称阀门与内容门控
-        q_pix = _compute_pixel_quality_from_ids(frame_ids, width=width).expand(bsz, t_count, 1, height, width)
+        q_pix = _compute_pixel_quality_from_ids(
+            frame_ids,
+            width=width,
+            frame_width=self.geom.frame_width,
+            stride=self.geom.frame_step,
+            h_intervals=self.geom.h_intervals,
+        ).expand(bsz, t_count, 1, height, width)
         q_pix_flat = q_pix.reshape(bsz * t_count, 1, height, width).to(dtype=u4.dtype)
 
         # 局部高频能量代理通道，补齐 [u4(48), up_feat(48), q_pix(1), hf_energy(1)] = 98 通道

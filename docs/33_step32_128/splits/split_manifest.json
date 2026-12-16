@@ -1,0 +1,63 @@
+{
+  "geometry_tag": "33_step32_128",
+  "split_scheme": "Scheme A: Scene-disjoint independent split (aligned with scene_split_v1)",
+  "gt_source": "/data/home/dg007034/dataset_range_2dsft_seg512_step32_stride480_128x128/GT.tar.gz",
+  "geometry": {
+    "num_frames": 33,
+    "frame_height": 128,
+    "frame_width": 128,
+    "frame_step": 8,
+    "grid_w": 16,
+    "logic_length": 384,
+    "valid_margin": 86.0,
+    "aperture_length": 150.0,
+    "h_intervals": [
+      [
+        0,
+        128
+      ],
+      [
+        256,
+        384
+      ]
+    ],
+    "center_frame": 16
+  },
+  "total_sequences": 3301,
+  "total_frames": 108933,
+  "splits": {
+    "train": {
+      "scenes": {
+        "bangkok": 544,
+        "city2_histeq": 396,
+        "filed": 551,
+        "port": 667,
+        "suburb": 522
+      },
+      "num_sequences": 2680,
+      "num_frames": 88440,
+      "ratio": 0.811875
+    },
+    "val": {
+      "scenes": {
+        "sar_figure": 225
+      },
+      "num_sequences": 225,
+      "num_frames": 7425,
+      "ratio": 0.068161
+    },
+    "test": {
+      "scenes": {
+        "city1_histeq": 396
+      },
+      "num_sequences": 396,
+      "num_frames": 13068,
+      "ratio": 0.119964
+    }
+  },
+  "sha256": {
+    "train.txt": "5044f915f46ed8ecf852bd261e3598d0a10d4ac160873b3f152810d9081fcb7c",
+    "val.txt": "5cf244ab7bcffc967d2258bebab2b0ea4a8651152851edae577cfdd6c9cd3bac",
+    "test.txt": "76efba2f3c130ce18963204966254a601b6af3f5dbd4c8b05e9ac7907763a21c"
+  }
+}

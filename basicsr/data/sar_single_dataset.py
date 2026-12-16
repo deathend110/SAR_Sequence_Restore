@@ -8,6 +8,7 @@ import numpy as np
 
 from basicsr.utils import img2tensor
 from basicsr.utils.registry import DATASET_REGISTRY
+from basicsr.utils.sar_geometry import resolve_sar_geometry
 
 # -----------------------------------------
 # one-bit SAR image restoration dataset
@@ -21,6 +22,22 @@ class SARSingleDataset(data.Dataset):
     def __init__(self, opt):
         super().__init__()
         self.opt = opt
+        self.geom = resolve_sar_geometry(
+            num_frames=opt.get('num_frames'),
+            frame_height=opt.get('frame_height'),
+            frame_width=opt.get('frame_width'),
+            frame_step=opt.get('frame_step'),
+            grid_w=opt.get('grid_w'),
+            logic_length=opt.get('logic_length'),
+            valid_margin=opt.get('valid_margin'),
+            aperture_length=opt.get('aperture_length'),
+            h_intervals=opt.get('h_intervals'),
+        )
+        self.num_frames = self.geom.num_frames
+        self.frame_height = self.geom.frame_height
+        self.frame_width = self.geom.frame_width
+        self.frame_step = self.geom.frame_step
+
         self.enable_sar_flip_aug = bool(opt.get('enable_sar_flip_aug', False))
         self.enable_range_flip = bool(opt.get('enable_range_flip', False))
         self.return_aperture_prior = bool(opt.get('return_aperture_prior', False))
@@ -29,22 +46,25 @@ class SARSingleDataset(data.Dataset):
 
         if opt['phase'] == 'train':
             if self.crop_height is not None or self.crop_width is not None:
-                self.crop_height = int(self.crop_height if self.crop_height is not None else 512)
-                self.crop_width = int(self.crop_width if self.crop_width is not None else 512)
-                if not (1 <= self.crop_height <= 512 and 1 <= self.crop_width <= 512):
+                self.crop_height = int(self.crop_height if self.crop_height is not None else self.frame_height)
+                self.crop_width = int(self.crop_width if self.crop_width is not None else self.frame_width)
+                if not (1 <= self.crop_height <= self.frame_height and 1 <= self.crop_width <= self.frame_width):
                     raise ValueError(
-                        f'crop_height and crop_width must be in [1, 512], got ({self.crop_height}, {self.crop_width}).'
+                        f'crop_height and crop_width must be within ({self.frame_height}, {self.frame_width}), '
+                        f'got ({self.crop_height}, {self.crop_width}).'
                     )
                 self.patch_size = None
             else:
                 self.patch_size = opt['gt_size']
-                if type(self.patch_size) is not int or not 1 <= self.patch_size <= 512:
-                    raise ValueError('gt_size must be an integer between 1 and 512.')
+                max_patch = min(self.frame_height, self.frame_width)
+                if type(self.patch_size) is not int or not 1 <= self.patch_size <= max_patch:
+                    raise ValueError(f'gt_size must be an integer between 1 and {max_patch}.')
             if self.enable_sar_flip_aug:
                 eff_w = self.crop_width if self.crop_width is not None else self.patch_size
-                if eff_w != 512:
+                if eff_w != self.frame_width:
                     raise ValueError(
-                        f'enable_sar_flip_aug requires full-width 512px input to preserve q_ap alignment, got width={eff_w}.'
+                        f'enable_sar_flip_aug requires full-width {self.frame_width}px input to preserve q_ap '
+                        f'alignment, got width={eff_w}.'
                     )
 
         root_L = Path(opt['dataroot_lq'])
@@ -79,7 +99,7 @@ class SARSingleDataset(data.Dataset):
                 sequence_dir = root / sequence_name
                 if not sequence_dir.is_dir():
                     raise FileNotFoundError(f'Sequence directory not found: {sequence_dir}')
-            for frame_idx in range(9):
+            for frame_idx in range(self.num_frames):
                 filename = f'{frame_idx:03d}.png'
                 L_path = root_L / sequence_name / filename
                 H_path = root_H / sequence_name / filename
@@ -92,30 +112,31 @@ class SARSingleDataset(data.Dataset):
         L_path, H_path, sequence_name, frame_idx = self.samples[index]
         img_L = cv2.imread(L_path, cv2.IMREAD_GRAYSCALE)
         img_H = cv2.imread(H_path, cv2.IMREAD_GRAYSCALE)
+        expected_shape = (self.frame_height, self.frame_width)
         for img, path in ((img_L, L_path), (img_H, H_path)):
             if img is None:
                 raise ValueError(f'Cannot decode SAR image: {path}')
-            if img.shape != (512, 512):
-                raise ValueError(f'Expected image shape (512, 512), got {img.shape}: {path}')
+            if img.shape != expected_shape:
+                raise ValueError(f'Expected image shape {expected_shape}, got {img.shape}: {path}')
 
         if self.opt['phase'] == 'train':
             if self.crop_height is not None and self.crop_width is not None:
-                top = random.randint(0, 512 - self.crop_height)
-                left = random.randint(0, 512 - self.crop_width)
+                top = random.randint(0, self.frame_height - self.crop_height)
+                left = random.randint(0, self.frame_width - self.crop_width)
                 img_L = img_L[top:top + self.crop_height, left:left + self.crop_width]
                 img_H = img_H[top:top + self.crop_height, left:left + self.crop_width]
             else:
                 # LQ/GT 共用裁剪坐标，默认不做翻转或旋转，以保留 SAR 轴向。
-                top = random.randint(0, 512 - self.patch_size)
-                left = random.randint(0, 512 - self.patch_size)
+                top = random.randint(0, self.frame_height - self.patch_size)
+                left = random.randint(0, self.frame_width - self.patch_size)
                 img_L = img_L[top:top + self.patch_size, left:left + self.patch_size]
                 img_H = img_H[top:top + self.patch_size, left:left + self.patch_size]
 
-            # 可选 2x 方位向水平镜像（仅全宽 512 启用，同步将 frame_idx 映射为 8 - frame_idx）
+            # 可选 2x 方位向水平镜像（仅全宽启用，同步将 frame_idx 映射为 T-1 - frame_idx）
             if self.enable_sar_flip_aug and random.random() < 0.5:
                 img_L = img_L[:, ::-1]
                 img_H = img_H[:, ::-1]
-                frame_idx = 8 - frame_idx
+                frame_idx = (self.num_frames - 1) - frame_idx
             # 可选距离向垂直翻转（默认关闭，需经 Step 0 实证放行）
             if self.enable_range_flip and random.random() < 0.5:
                 img_L = img_L[::-1, :]
@@ -134,7 +155,16 @@ class SARSingleDataset(data.Dataset):
             from basicsr.losses.sar_loss import compute_synthetic_aperture_quality
 
             fid_t = torch.tensor([[frame_idx]], dtype=torch.long)
-            item['q_ap'] = compute_synthetic_aperture_quality(fid_t, width=img_L.shape[1]).squeeze(0).squeeze(0)
+            item['q_ap'] = compute_synthetic_aperture_quality(
+                fid_t,
+                width=img_L.shape[1],
+                frame_width=self.frame_width,
+                stride=self.frame_step,
+                aperture_length=self.geom.aperture_length,
+                valid_margin=self.geom.valid_margin,
+                logic_length=self.geom.logic_length,
+                h_intervals=self.geom.h_intervals,
+            ).squeeze(0).squeeze(0)
         return item
 
     def __len__(self):

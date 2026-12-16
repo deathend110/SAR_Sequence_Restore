@@ -21,6 +21,7 @@ import torch.nn.functional as F
 
 from basicsr.archs.arch_util import trunc_normal_
 from basicsr.archs.ucan_v3_modules import _StripCrossFrameBlock, _masked_frame_flags, compute_aperture_priors
+from basicsr.utils.sar_geometry import resolve_sar_geometry
 
 
 def _strip_four_moments_fp32(feat: torch.Tensor, grid_w: int = 4) -> torch.Tensor:
@@ -138,6 +139,9 @@ def _build_dedup_h_col_mask_per_target(
     causal_mode: str,
     blind_mode: bool,
     h_quality_threshold: float = 0.75,
+    frame_width: int = 512,
+    frame_step: int = 128,
+    num_frames: int = 9,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """按目标帧 t_q 构造严格因果且物理地面去重的可见外部 H 列掩膜。
 
@@ -154,7 +158,7 @@ def _build_dedup_h_col_mask_per_target(
     """
     bsz, t_count, w_l = q_lat.shape
     device = q_lat.device
-    step_l = max(1, w_l // 4)
+    step_l = max(1, int(round(float(w_l) * float(frame_step) / float(frame_width))))
 
     # 1. 目标帧 t_q 对源帧 t_s 的外部可见性 [B, T_q, T_s]
     slot_eye = torch.eye(t_count, dtype=torch.bool, device=device).unsqueeze(0)  # [1, T, T]
@@ -181,9 +185,11 @@ def _build_dedup_h_col_mask_per_target(
     g_src = frame_ids.unsqueeze(-1) * step_l + x_idx  # [B, T_s, W_l]
     max_g = int(g_src.max().item()) + 1
 
-    # 严格基于物理 fid 的优先级，保证 9 帧置换等变性
+    # 严格基于物理 fid 的优先级，保证任意 T 帧置换等变性（外侧锚帧优先）
     fid_f = frame_ids.to(torch.float32).unsqueeze(-1)  # [B, T_s, 1]
-    priority = q_lat * 100.0 + (fid_f - 4.0).abs() * 1.0 + (8.0 - fid_f) * 1e-3  # [B, T_s, W_l]
+    max_fid = float(max(int(num_frames) - 1, 1))
+    center_fid = 0.5 * max_fid
+    priority = q_lat * 100.0 + (fid_f - center_fid).abs() * 1.0 + (max_fid - fid_f) * 1e-3  # [B, T_s, W_l]
     prio_exp = priority.unsqueeze(1).expand(bsz, t_count, t_count, w_l)
     prio_masked = torch.where(cand, prio_exp, torch.full_like(prio_exp, -1e9))
 
@@ -227,13 +233,21 @@ class SceneStatAdaLN(nn.Module):
         h_quality_threshold: float = 0.75,
         causal_mode: str = 'full',
         blind_mode: bool = False,
+        frame_width: int | None = None,
+        frame_step: int | None = None,
     ):
         super().__init__()
+        self.geom = resolve_sar_geometry(
+            num_frames=num_frames,
+            frame_width=frame_width,
+            frame_step=frame_step,
+            grid_w=grid_w,
+        )
         self.in_ch = int(in_ch)
         self.d_scene = int(d_scene)
         self.strip_dim = int(strip_dim)
-        self.num_frames = int(num_frames)
-        self.grid_w = int(grid_w)
+        self.num_frames = self.geom.num_frames
+        self.grid_w = self.geom.grid_w
         self.psd_bins = int(psd_bins)
         self.h_quality_threshold = float(h_quality_threshold)
         self.causal_mode = str(causal_mode).lower()
@@ -420,6 +434,9 @@ class SceneStatAdaLN(nn.Module):
             causal_mode=self.causal_mode,
             blind_mode=self.blind_mode,
             h_quality_threshold=self.h_quality_threshold,
+            frame_width=self.geom.frame_width,
+            frame_step=self.geom.frame_step,
+            num_frames=self.num_frames,
         )
 
         # 2. 提取可见 H 统计 + 16-bin 径向对数 PSD（始终走完整算子路径，nh=0 时输出零向量）

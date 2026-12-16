@@ -8,11 +8,11 @@ import torch.nn.functional as F
 from torch.nn.parallel import DistributedDataParallel
 
 from basicsr.archs import build_network
-from basicsr.data.sar_sequence_dataset import DEFAULT_H_INTERVALS
 from basicsr.losses import build_loss
 from basicsr.losses.sar_loss import compute_synthetic_aperture_quality
 from basicsr.utils import get_root_logger
 from basicsr.utils.registry import MODEL_REGISTRY
+from basicsr.utils.sar_geometry import resolve_geometry_from_opt
 from .sequence_validation import SequenceDistributedValidationMixin
 from .sr_model import SRModel
 
@@ -95,7 +95,11 @@ class UCANSequenceModel(SequenceDistributedValidationMixin, SRModel):
         self.spatial_weight_mode = str(train_opt.get('spatial_weight_mode', 'step')).lower()
         if self.spatial_weight_mode not in ('step', 'aperture'):
             raise ValueError(f'Unsupported spatial_weight_mode: {self.spatial_weight_mode}. Use "step" or "aperture".')
-        self.aperture_length = float(train_opt.get('aperture_length', 600.0))
+        # 统一解析序列几何（缺省严格保持旧 9×512×512 协议）
+        self.geom = resolve_geometry_from_opt(self.opt)
+        self.num_frames = self.geom.num_frames
+        self.center_frame = self.geom.center_frame
+        self.aperture_length = self.geom.aperture_length
         self.overlap_consistency_weight = float(train_opt.get('overlap_consistency_weight', 0.0))
         self.grad_loss_weight = float(train_opt.get('grad_loss_weight', 0.0))
         self.ssim_loss_weight = float(train_opt.get('ssim_loss_weight', 0.0))
@@ -206,30 +210,37 @@ class UCANSequenceModel(SequenceDistributedValidationMixin, SRModel):
         self.optimizers.append(self.optimizer_g)
 
     def _get_canonical_weights(self, width: int, device: torch.device, dtype: torch.dtype) -> torch.Tensor:
-        """构造并缓存标准 9 帧的 H/L 空间权重图 [9, 1, 1, W]，均值严格归一化为 1.0。"""
-        key = (width, self.spatial_weight_mode, self.aperture_length, str(device), str(dtype))
+        """构造并缓存标准 T 帧的 H/L 空间权重图 [T, 1, 1, W]，均值严格归一化为 1.0。"""
+        key = (width, self.num_frames, self.spatial_weight_mode, self.aperture_length, str(device), str(dtype))
         if key in self._weight_cache:
             return self._weight_cache[key]
 
-        weights = torch.ones((9, 1, 1, width), dtype=dtype, device=device)
+        weights = torch.ones((self.num_frames, 1, 1, width), dtype=dtype, device=device)
         if self.l_region_weight != 1.0:
             if self.spatial_weight_mode == 'aperture':
-                fids_canon = torch.arange(9, device=device, dtype=torch.long).unsqueeze(0)
+                fids_canon = torch.arange(self.num_frames, device=device, dtype=torch.long).unsqueeze(0)
                 q_ap = compute_synthetic_aperture_quality(
-                    fids_canon, width=width, aperture_length=self.aperture_length
-                ).squeeze(0).to(dtype=dtype)  # [9, 1, 1, W]
+                    fids_canon,
+                    width=width,
+                    frame_width=self.geom.frame_width,
+                    stride=self.geom.frame_step,
+                    aperture_length=self.geom.aperture_length,
+                    valid_margin=self.geom.valid_margin,
+                    logic_length=self.geom.logic_length,
+                    h_intervals=self.geom.h_intervals,
+                ).squeeze(0).to(dtype=dtype)  # [T, 1, 1, W]
                 weights = 1.0 + (self.l_region_weight - 1.0) * (1.0 - q_ap)
             else:
                 cols = torch.arange(width, device=device, dtype=torch.float32)
-                scale = 512.0 / float(width)
-                for t in range(9):
-                    g_cols = 128.0 * float(t) + cols * scale
+                scale = float(self.geom.frame_width) / float(width)
+                for t in range(self.num_frames):
+                    g_cols = float(self.geom.frame_step) * float(t) + cols * scale
                     is_h = torch.zeros(width, dtype=torch.bool, device=device)
-                    for h0, h1 in DEFAULT_H_INTERVALS:
+                    for h0, h1 in self.geom.h_intervals:
                         is_h |= (g_cols >= float(h0)) & (g_cols < float(h1))
                     weights[t, 0, 0, ~is_h] = self.l_region_weight
         if self.f4_frame_weight != 1.0:
-            weights[4] = weights[4] * self.f4_frame_weight
+            weights[self.center_frame] = weights[self.center_frame] * self.f4_frame_weight
 
         weights = weights / weights.mean()
         self._weight_cache[key] = weights
@@ -298,11 +309,11 @@ class UCANSequenceModel(SequenceDistributedValidationMixin, SRModel):
 
         if self.f4_frame_weight != 1.0:
             if self.frame_ids is not None:
-                fw = torch.where(self.frame_ids == 4, self.f4_frame_weight, 1.0).to(per_frame_loss.dtype)
+                fw = torch.where(self.frame_ids == self.center_frame, self.f4_frame_weight, 1.0).to(per_frame_loss.dtype)
             else:
                 fw = torch.ones((bsz, t_count), dtype=per_frame_loss.dtype, device=per_frame_loss.device)
-                if t_count > 4:
-                    fw[:, 4] = self.f4_frame_weight
+                if t_count > self.center_frame:
+                    fw[:, self.center_frame] = self.f4_frame_weight
             fw = (fw / fw.mean()).reshape(-1)
             return (per_frame_loss * fw).mean()
         return per_frame_loss.mean()
@@ -355,7 +366,7 @@ class UCANSequenceModel(SequenceDistributedValidationMixin, SRModel):
                 if not torch.equal(order, torch.arange(t_count, device=order.device).unsqueeze(0).expand_as(order)):
                     gather_idx = order.view(bsz, t_count, 1, 1, 1).expand_as(self.output)
                     pred_ordered = torch.gather(self.output, dim=1, index=gather_idx)
-            step_w = max(1, width // 4)
+            step_w = self.geom.step_at_width(width)
             overlap_diff = pred_ordered[:, :-1, :, :, step_w:] - pred_ordered[:, 1:, :, :, :width - step_w]
             l_overlap = self.overlap_consistency_weight * torch.sqrt(overlap_diff * overlap_diff + 1e-9).mean()
             l_total = l_total + l_overlap
