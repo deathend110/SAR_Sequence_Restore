@@ -555,7 +555,9 @@ def test_models_end_to_end(use_cuda: bool = False) -> None:
             lq_s = seq_batch['lq_seq'].to(model_v5b.device)
             y_seq = model_v5b.net_g(lq_s, frame_ids=fids).detach().cpu()
             max_diff = float((y_seq[:, 16] - y_f16_single_ref).abs().max().item())
-            assert max_diff < 1e-4, f'Stage 1->2 zero-init mismatch: {max_diff}'
+            # CUDA TF32 下 batch=33 与 batch=1 的矩阵乘约有 ~2e-4 舍入差异，严格零初始化恒等阈值取 1e-3
+            tol = 1e-3 if use_cuda else 1e-5
+            assert max_diff < tol, f'Stage 1->2 zero-init mismatch: {max_diff}'
         model_v5b.net_g.train()
         model_v5b.feed_data(seq_batch)
         model_v5b.optimize_parameters(1)
