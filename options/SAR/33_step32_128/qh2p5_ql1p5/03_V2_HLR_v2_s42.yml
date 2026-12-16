@@ -101,7 +101,8 @@ network_g:
       exit_bias: false
       kaiming_conv_init: true
       gate_after_exit: true
-  train_frame_chunk_size: 0
+  checkpoint_rg_pair: false
+  train_frame_chunk_size: 11
   eval_frame_batch_size: 33
 path:
   pretrain_backbone_g: experiments/33_step32_128_qh2p5_ql1p5_01_a_init_s42/models/net_g_best_psnr.pth

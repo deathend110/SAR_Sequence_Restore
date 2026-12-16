@@ -136,6 +136,15 @@ def probe_single_config(
         ok, info = _try_batch_size(raw_opt, bs, steps=steps)
         safe = ok and info['peak_reserved_gb'] <= max_vram_gb
         tested[bs] = (safe, info)
+        if ok:
+            print(
+                f"    try bs={bs:3d} -> alloc={info['peak_allocated_gb']:.2f}G / "
+                f"resv={info['peak_reserved_gb']:.2f}G ({info['step_time_ms']:.1f}ms) "
+                f"[{'SAFE' if safe else 'OVER'}]",
+                flush=True,
+            )
+        else:
+            print(f'    try bs={bs:3d} -> OOM', flush=True)
         return safe, info
 
     safe, info = _eval(cur)

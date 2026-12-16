@@ -443,7 +443,8 @@ def build_configs_for_dataset(
                     'gate_after_exit': True,
                 },
             },
-            'train_frame_chunk_size': 0,
+            'checkpoint_rg_pair': False,
+            'train_frame_chunk_size': 11,
             'eval_frame_batch_size': 33,
         },
         'path': {
@@ -577,7 +578,8 @@ def build_configs_for_dataset(
                     'peak_preserving_fine': True,
                 },
             },
-            'train_frame_chunk_size': 0,
+            'checkpoint_rg_pair': False,
+            'train_frame_chunk_size': 11,
             'eval_frame_batch_size': 33,
         },
         'path': {

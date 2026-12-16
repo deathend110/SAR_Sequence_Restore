@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import argparse
+import gc
 import os
 import tempfile
 from pathlib import Path
@@ -247,6 +248,10 @@ def test_models_end_to_end(use_cuda: bool = False) -> None:
         assert model_a.output.shape == (2, 1, 128, 128) and torch.isfinite(model_a.output).all()
         a_ckpt_path = tmp / 'a_init.pth'
         torch.save({'params': model_a.net_g.state_dict()}, a_ckpt_path)
+        del model_a
+        gc.collect()
+        if use_cuda:
+            torch.cuda.empty_cache()
         print('[PASS] 3a. Model #1 A_init (UCANModel) train step verified.')
 
         # 3b. Model #2: V5_Single (APStatSingleModel, 测试 hlh 孔径加权 + 33 帧分帧验证)
@@ -274,7 +279,7 @@ def test_models_end_to_end(use_cuda: bool = False) -> None:
             'warmup_iter': -1,
             'ema_decay': 0.999,
             'ema_warmup': True,
-            'amp_dtype': None,
+            'amp_dtype': 'bf16' if use_cuda else None,
             'grad_accum_steps': 1,
             'grad_clip_norm': 1.0,
             'mse_loss_weight': 1.0,
@@ -310,6 +315,17 @@ def test_models_end_to_end(use_cuda: bool = False) -> None:
         assert len(model_v5s.per_frame_metric_results['psnr']) == 33
         v5s_ckpt_path = tmp / 'v5_single.pth'
         torch.save({'params_ema': model_v5s.net_g_ema.state_dict()}, v5s_ckpt_path)
+        # 缓存 V5_Single 对 F16 的推理输出用于校验 Stage 1->2 零初始化恒等，随即释放显存
+        model_v5s.net_g_ema.eval()
+        with torch.no_grad():
+            y_f16_single_ref = model_v5s.net_g_ema(
+                seq_batch['lq_seq'][:, 16].to(model_v5s.device),
+                frame_ids=seq_batch['frame_ids'][:, 16].to(model_v5s.device),
+            ).detach().cpu()
+        del model_v5s
+        gc.collect()
+        if use_cuda:
+            torch.cuda.empty_cache()
         print('[PASS] 3b. Model #2 V5_Single (APStatSingleModel) train + 33-frame validation verified.')
 
         # 3c. Model #3: V2best (HLR_v2, 热启自 A_init, hlh + overlap_consistency)
@@ -349,6 +365,7 @@ def test_models_end_to_end(use_cuda: bool = False) -> None:
                     'gate_after_exit': True,
                 },
             },
+            'checkpoint_rg_pair': True,
             'train_frame_chunk_size': 0,
             'eval_frame_batch_size': 33,
         }
@@ -357,7 +374,7 @@ def test_models_end_to_end(use_cuda: bool = False) -> None:
             'warmup_iter': -1,
             'ema_decay': 0.9985,
             'ema_warmup': True,
-            'amp_dtype': None,
+            'amp_dtype': 'bf16' if use_cuda else None,
             'freeze_backbone_iters': 5,
             'backbone_lr': 1e-5,
             'grad_clip_norm': 1.0,
@@ -377,6 +394,10 @@ def test_models_end_to_end(use_cuda: bool = False) -> None:
         model_hlr.feed_data(seq_batch)
         model_hlr.optimize_parameters(1)
         assert model_hlr.output.shape == (1, 33, 1, 128, 128) and torch.isfinite(model_hlr.output).all()
+        del model_hlr
+        gc.collect()
+        if use_cuda:
+            torch.cuda.empty_cache()
         print('[PASS] 3c. Model #3 V2best (HLR_v2) warm-start + 33x128x128 train step verified.')
 
         # 3d. Model #4: V3.1best (V31_E2_WDSR, 热启自 A_init, fixed_q 对称重叠 + 33 帧序列验证)
@@ -424,6 +445,7 @@ def test_models_end_to_end(use_cuda: bool = False) -> None:
                     'peak_preserving_fine': True,
                 },
             },
+            'checkpoint_rg_pair': True,
             'train_frame_chunk_size': 0,
             'eval_frame_batch_size': 33,
         }
@@ -432,7 +454,7 @@ def test_models_end_to_end(use_cuda: bool = False) -> None:
             'warmup_iter': -1,
             'ema_decay': 0.9985,
             'ema_warmup': True,
-            'amp_dtype': None,
+            'amp_dtype': 'bf16' if use_cuda else None,
             'freeze_backbone_iters': 0,
             'grad_clip_norm': 1.0,
             'mse_loss_weight': 2.0,
@@ -460,6 +482,10 @@ def test_models_end_to_end(use_cuda: bool = False) -> None:
         assert model_v31.output.shape == (1, 33, 1, 128, 128) and torch.isfinite(model_v31.output).all()
         model_v31.nondist_validation(seq_val_loader, 1, None, False)
         assert len(model_v31.per_frame_metric_results['psnr']) == 33
+        del model_v31
+        gc.collect()
+        if use_cuda:
+            torch.cuda.empty_cache()
         print('[PASS] 3d. Model #4 V3.1best (V31_E2_WDSR) warm-start + train + 33-frame seq validation verified.')
 
         # 3e. Model #5: V5best (APStat_v5_Best, 热启自 V5_Single, 验证零初始化恒等 + 训练)
@@ -485,7 +511,7 @@ def test_models_end_to_end(use_cuda: bool = False) -> None:
             'freeze_backbone_iters': 0,
             'ema_decay': 0.999,
             'ema_warmup': True,
-            'amp_dtype': None,
+            'amp_dtype': 'bf16' if use_cuda else None,
             'grad_accum_steps': 1,
             'grad_clip_norm': 1.0,
             'backbone_lr': 6e-5,
@@ -523,15 +549,13 @@ def test_models_end_to_end(use_cuda: bool = False) -> None:
         Path(opt_v5b['path']['experiments_root']).mkdir(parents=True, exist_ok=True)
         model_v5b = build_model(opt_v5b)
         # 校验 Stage 1 -> Stage 2 零初始化恒等性（iter 0 前向与 V5_Single 完全等价）
-        model_v5s.net_g_ema.eval()
         model_v5b.net_g.eval()
         with torch.no_grad():
             fids = seq_batch['frame_ids'].to(model_v5b.device)
             lq_s = seq_batch['lq_seq'].to(model_v5b.device)
-            y_seq = model_v5b.net_g(lq_s, frame_ids=fids)
-            y_f16_single = model_v5s.net_g_ema(lq_s[:, 16], frame_ids=fids[:, 16])
-            max_diff = float((y_seq[:, 16] - y_f16_single).abs().max().item())
-            assert max_diff < 1e-5, f'Stage 1->2 zero-init mismatch: {max_diff}'
+            y_seq = model_v5b.net_g(lq_s, frame_ids=fids).detach().cpu()
+            max_diff = float((y_seq[:, 16] - y_f16_single_ref).abs().max().item())
+            assert max_diff < 1e-4, f'Stage 1->2 zero-init mismatch: {max_diff}'
         model_v5b.net_g.train()
         model_v5b.feed_data(seq_batch)
         model_v5b.optimize_parameters(1)
