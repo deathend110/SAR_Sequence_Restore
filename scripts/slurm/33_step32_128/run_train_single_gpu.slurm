@@ -8,8 +8,8 @@
 #SBATCH -o logs/slurm/%x_%j.out
 #SBATCH -e logs/slurm/%x_%j.err
 
-# 单卡 RTX 5090 (32GB) + 16 CPU 训练模板（支持 /dev/shm 内存盘高速缓存与断点续训）
-# 提交示例（用户确认启动显卡后再执行）：
+# 单卡 RTX 5090 (32GB) + 16 CPU 训练模板（默认直读已解压的 unpacked/，也支持 USE_SHM=1 切内存盘）
+# 提交示例：
 #   mkdir -p logs/slurm
 #   sbatch -J q2_a_init --export=ALL,DATASET_TAG=q2,CONFIG_YML=options/SAR/33_step32_128/q2/01_A_init_s42.yml \
 #       scripts/slurm/33_step32_128/run_train_single_gpu.slurm
@@ -24,7 +24,7 @@ mkdir -p logs/slurm
 : "${CONFIG_YML:?Must set CONFIG_YML (path to YAML config)}"
 
 ARCHIVE_ROOT="${ARCHIVE_ROOT:-/data/home/dg007034/dataset_range_2dsft_seg512_step32_stride480_128x128}"
-USE_SHM="${USE_SHM:-1}"
+USE_SHM="${USE_SHM:-0}"
 AUTO_RESUME="${AUTO_RESUME:-1}"
 EXTRA_ARGS="${EXTRA_ARGS:-}"
 
@@ -75,6 +75,16 @@ if [[ "${USE_SHM}" == "1" ]]; then
     "datasets:val:dataroot_lq=${SHM_LQ}"
     "datasets:val:dataroot_gt=${SHM_GT}"
   )
+else
+  # 默认直读已解压的 unpacked/ 目录，启动前先校验路径存在
+  DATASET_KEY=$(.venv/bin/python -c "import json; d=json.load(open('docs/33_step32_128/dataset_registry.json')); print(d['${DATASET_TAG}']['dataset_key'])")
+  UNPACKED_GT="${ARCHIVE_ROOT}/unpacked/GT"
+  UNPACKED_LQ="${ARCHIVE_ROOT}/unpacked/${DATASET_KEY}/LQ"
+  if [[ ! -d "${UNPACKED_GT}" || ! -d "${UNPACKED_LQ}" ]]; then
+    echo "[ERROR] Unpacked dataset not found: GT=${UNPACKED_GT}, LQ=${UNPACKED_LQ}" >&2
+    exit 1
+  fi
+  echo "[INFO] Using unpacked dataset: GT=${UNPACKED_GT}, LQ=${UNPACKED_LQ}"
 fi
 
 TRAIN_CMD=(.venv/bin/python -u basicsr/train.py -opt "${CONFIG_YML}")

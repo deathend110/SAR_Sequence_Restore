@@ -23,7 +23,7 @@ mkdir -p logs/slurm
 : "${CONFIG_YML:?Must set CONFIG_YML}"
 
 ARCHIVE_ROOT="${ARCHIVE_ROOT:-/data/home/dg007034/dataset_range_2dsft_seg512_step32_stride480_128x128}"
-USE_SHM="${USE_SHM:-1}"
+USE_SHM="${USE_SHM:-0}"
 AUTO_RESUME="${AUTO_RESUME:-1}"
 NPROC="${NPROC:-2}"
 MASTER_PORT=$(( 29500 + (${SLURM_JOB_ID:-1000} % 10000) ))
@@ -62,6 +62,15 @@ if [[ "${USE_SHM}" == "1" ]]; then
     "datasets:val:dataroot_lq=${SHM_LQ}"
     "datasets:val:dataroot_gt=${SHM_GT}"
   )
+else
+  DATASET_KEY=$(.venv/bin/python -c "import json; d=json.load(open('docs/33_step32_128/dataset_registry.json')); print(d['${DATASET_TAG}']['dataset_key'])")
+  UNPACKED_GT="${ARCHIVE_ROOT}/unpacked/GT"
+  UNPACKED_LQ="${ARCHIVE_ROOT}/unpacked/${DATASET_KEY}/LQ"
+  if [[ ! -d "${UNPACKED_GT}" || ! -d "${UNPACKED_LQ}" ]]; then
+    echo "[ERROR] Unpacked dataset not found: GT=${UNPACKED_GT}, LQ=${UNPACKED_LQ}" >&2
+    exit 1
+  fi
+  echo "[INFO] Using unpacked dataset: GT=${UNPACKED_GT}, LQ=${UNPACKED_LQ}"
 fi
 
 TRAIN_CMD=(
