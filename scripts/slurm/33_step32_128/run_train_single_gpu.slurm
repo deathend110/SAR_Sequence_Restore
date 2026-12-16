@@ -8,7 +8,7 @@
 #SBATCH -o logs/slurm/%x_%j.out
 #SBATCH -e logs/slurm/%x_%j.err
 
-# 单卡 RTX 5090 (32GB) + 16 CPU 训练模板（默认直读已解压的 unpacked/，也支持 USE_SHM=1 切内存盘）
+# 单卡 RTX 5090 (32GB) + 16 CPU 训练模板（默认 USE_SHM=1 解压至计算节点 /dev/shm 内存盘消除 GPFS I/O 瓶颈；可传 USE_SHM=0 直读 unpacked/）
 # 提交示例：
 #   mkdir -p logs/slurm
 #   sbatch -J q2_a_init --export=ALL,DATASET_TAG=q2,CONFIG_YML=options/SAR/33_step32_128/q2/01_A_init_s42.yml \
@@ -24,7 +24,7 @@ mkdir -p logs/slurm
 : "${CONFIG_YML:?Must set CONFIG_YML (path to YAML config)}"
 
 ARCHIVE_ROOT="${ARCHIVE_ROOT:-/data/home/dg007034/dataset_range_2dsft_seg512_step32_stride480_128x128}"
-USE_SHM="${USE_SHM:-0}"
+USE_SHM="${USE_SHM:-1}"
 AUTO_RESUME="${AUTO_RESUME:-1}"
 EXTRA_ARGS="${EXTRA_ARGS:-}"
 

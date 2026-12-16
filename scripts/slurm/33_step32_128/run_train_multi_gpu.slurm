@@ -23,7 +23,7 @@ mkdir -p logs/slurm
 : "${CONFIG_YML:?Must set CONFIG_YML}"
 
 ARCHIVE_ROOT="${ARCHIVE_ROOT:-/data/home/dg007034/dataset_range_2dsft_seg512_step32_stride480_128x128}"
-USE_SHM="${USE_SHM:-0}"
+USE_SHM="${USE_SHM:-1}"
 AUTO_RESUME="${AUTO_RESUME:-1}"
 NPROC="${NPROC:-2}"
 MASTER_PORT=$(( 29500 + (${SLURM_JOB_ID:-1000} % 10000) ))
