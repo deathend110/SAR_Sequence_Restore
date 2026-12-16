@@ -365,8 +365,8 @@ def test_models_end_to_end(use_cuda: bool = False) -> None:
                     'gate_after_exit': True,
                 },
             },
-            'checkpoint_rg_pair': True,
-            'train_frame_chunk_size': 0,
+            'checkpoint_rg_pair': False,
+            'train_frame_chunk_size': 11,
             'eval_frame_batch_size': 33,
         }
         opt_hlr['train'] = {
@@ -445,8 +445,8 @@ def test_models_end_to_end(use_cuda: bool = False) -> None:
                     'peak_preserving_fine': True,
                 },
             },
-            'checkpoint_rg_pair': True,
-            'train_frame_chunk_size': 0,
+            'checkpoint_rg_pair': False,
+            'train_frame_chunk_size': 11,
             'eval_frame_batch_size': 33,
         }
         opt_v31['train'] = {
