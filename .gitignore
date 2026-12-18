@@ -164,4 +164,5 @@ docs/UCAN_exp*/splits/
 docs/UCAN_exp*/tables/
 docs/diagnostics/
 docs/splits/**/*.txt
+docs/33_step32_128/eval_*/vis_samples/*.npz
 logs/

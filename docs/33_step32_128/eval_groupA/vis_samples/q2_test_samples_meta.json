@@ -1,0 +1,17 @@
+[
+  {
+    "seq_idx": 133,
+    "sequence_name": "city1_histeq_rstart_002101_cstart_000003361",
+    "lq_f16_psnr": 25.56818496656166
+  },
+  {
+    "seq_idx": 351,
+    "sequence_name": "city1_histeq_rstart_005701_cstart_000004321",
+    "lq_f16_psnr": 28.71562134671231
+  },
+  {
+    "seq_idx": 357,
+    "sequence_name": "city1_histeq_rstart_005701_cstart_000007201",
+    "lq_f16_psnr": 30.494047324104244
+  }
+]
