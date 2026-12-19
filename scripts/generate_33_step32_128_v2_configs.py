@@ -181,7 +181,7 @@ def make_a_init_cfg(tag: str, bs: int, port: int) -> dict:
         'val': {
             'val_freq': 65000,
             'val_iters': val_iters,
-            'val_batch_size': 64,
+            'val_batch_size': 16,
             'val_num_workers': 4,
             'val_metric_workers': 8,
             'save_img': False,
@@ -271,7 +271,7 @@ def make_v5_single_cfg(tag: str, mode: str, bs: int, port: int) -> dict:
         'val': {
             'val_freq': 18000,
             'val_iters': val_iters,
-            'val_batch_size': 64,
+            'val_batch_size': 32,
             'val_num_workers': 4,
             'val_metric_workers': 8,
             'save_img': False,

@@ -292,6 +292,8 @@ class APStatSingleModel(SRModel):
                 f'Start APStat single validation {dataset_name}: {len(dataset)} frames, '
                 f'{world_size} ranks, bs={val_bs}, workers={num_workers}.'
             )
+        if self.device.type == 'cuda':
+            torch.cuda.empty_cache()
 
         def _score_one(item_tuple):
             sr_t, gt_t, t_val = item_tuple

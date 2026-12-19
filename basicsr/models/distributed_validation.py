@@ -77,6 +77,8 @@ class DistributedValidationMixin:
                 f'Start distributed validation {dataset_name}: {len(dataset)} images, '
                 f'{world_size} ranks, bs={val_bs}, workers={num_workers}.'
             )
+        if self.device.type == 'cuda':
+            torch.cuda.empty_cache()
         use_pbar = self.opt['val'].get('pbar', False) and rank == 0
         if use_pbar:
             pbar = tqdm(total=len(local_loader), unit='batch', desc='Validation rank 0')

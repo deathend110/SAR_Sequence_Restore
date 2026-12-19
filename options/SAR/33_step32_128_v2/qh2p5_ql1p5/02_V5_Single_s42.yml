@@ -184,7 +184,7 @@ val:
   - 12000
   - 15000
   - 18000
-  val_batch_size: 64
+  val_batch_size: 32
   val_num_workers: 4
   val_metric_workers: 8
   save_img: false
