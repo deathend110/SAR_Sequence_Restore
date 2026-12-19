@@ -97,6 +97,11 @@ def train_pipeline(root_path):
     opt['root_path'] = root_path
 
     torch.backends.cudnn.benchmark = True
+    # 启用 RTX 4090 (Ada) TF32 矩阵与卷积加速（不影响 BF16 路径，显著提速 FP32 算子与线性注意）
+    if torch.cuda.is_available():
+        torch.backends.cuda.matmul.allow_tf32 = True
+        torch.backends.cudnn.allow_tf32 = True
+        torch.set_float32_matmul_precision('high')
     # torch.backends.cudnn.deterministic = True
 
     # load resume states if necessary

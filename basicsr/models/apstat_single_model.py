@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import time
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from copy import deepcopy
 from os import path as osp
@@ -272,12 +273,14 @@ class APStatSingleModel(SRModel):
         metric_names = list(metric_opts) if metric_opts is not None else []
         n_metrics = len(metric_names)
 
-        num_workers = 2 if (self.device.type == 'cuda' and len(dataset) >= 32) else 0
+        val_bs = 1 if save_img else int(val_opt.get('val_batch_size', 32))
+        num_workers = int(val_opt.get('val_num_workers', 4)) if (self.device.type == 'cuda' and len(dataset) >= 64) else 0
         local_loader = DataLoader(
             dataset,
-            batch_size=1,
+            batch_size=val_bs,
             sampler=range(rank, len(dataset), world_size),
             num_workers=num_workers,
+            pin_memory=(self.device.type == 'cuda' and num_workers > 0),
         )
 
         num_frames = int(getattr(dataset, 'num_frames', getattr(self, 'num_frames', 9)))
@@ -285,37 +288,57 @@ class APStatSingleModel(SRModel):
         frame_counts = torch.zeros((num_frames, 1), dtype=torch.float64, device=self.device)
         start = time.perf_counter()
         if rank == 0:
-            logger.info(f'Start APStat single validation {dataset_name}: {len(dataset)} frames, {world_size} ranks.')
+            logger.info(
+                f'Start APStat single validation {dataset_name}: {len(dataset)} frames, '
+                f'{world_size} ranks, bs={val_bs}, workers={num_workers}.'
+            )
 
-        for idx, val_data in enumerate(local_loader):
-            img_name = osp.splitext(osp.basename(val_data['lq_path'][0]))[0]
-            t_idx = int(val_data['frame_idx'][0]) if 'frame_idx' in val_data else 0
-            self.feed_data(val_data)
-            self.test()
-
-            sr_img = tensor2img([self.output.detach().cpu()])
+        def _score_one(item_tuple):
+            sr_t, gt_t, t_val = item_tuple
+            sr_img = tensor2img([sr_t])
             metric_data = {'img': sr_img}
-            if hasattr(self, 'gt'):
-                metric_data['img2'] = tensor2img([self.gt.detach().cpu()])
-                del self.gt
-            del self.lq, self.output
+            if gt_t is not None:
+                metric_data['img2'] = tensor2img([gt_t])
+            vals = [float(calculate_metric(metric_data, metric_opts[name])) for name in metric_names]
+            return sr_img, t_val, vals
 
-            if save_img:
-                if self.opt['is_train']:
-                    save_img_path = osp.join(self.opt['path']['visualization'], img_name, f'{img_name}_{current_iter}.png')
+        cpu_workers = int(val_opt.get('val_metric_workers', 8))
+        pool = ThreadPoolExecutor(max_workers=cpu_workers) if (not save_img and val_bs > 1 and cpu_workers > 1) else None
+        try:
+            for val_data in local_loader:
+                f_raw = val_data.get('frame_idx')
+                self.feed_data(val_data)
+                self.test()
+                preds = self.output.detach().cpu()
+                gts = self.gt.detach().cpu() if hasattr(self, 'gt') else None
+                bsz = preds.shape[0]
+                if hasattr(self, 'gt'):
+                    del self.gt
+                del self.lq, self.output
+
+                t_list = [int(f_raw[i]) for i in range(bsz)] if f_raw is not None else [0] * bsz
+                if save_img:
+                    img_name = osp.splitext(osp.basename(val_data['lq_path'][0]))[0]
+                    sr_img, t_idx, vals = _score_one((preds[0], gts[0] if gts is not None else None, t_list[0]))
+                    if self.opt['is_train']:
+                        save_img_path = osp.join(self.opt['path']['visualization'], img_name, f'{img_name}_{current_iter}.png')
+                    else:
+                        suffix = val_opt.get('suffix') or self.opt['name']
+                        save_img_path = osp.join(self.opt['path']['visualization'], dataset_name, f'{img_name}_{suffix}.png')
+                    imwrite(sr_img, save_img_path)
+                    for m_idx in range(n_metrics):
+                        frame_sums[t_idx, m_idx] += vals[m_idx]
+                    frame_counts[t_idx, 0] += 1.0
                 else:
-                    suffix = val_opt.get('suffix') or self.opt['name']
-                    save_img_path = osp.join(self.opt['path']['visualization'], dataset_name, f'{img_name}_{suffix}.png')
-                imwrite(sr_img, save_img_path)
-
-            for m_idx, name in enumerate(metric_names):
-                frame_sums[t_idx, m_idx] += float(calculate_metric(metric_data, metric_opts[name]))
-            frame_counts[t_idx, 0] += 1.0
-            if self.device.type == 'cuda' and ((idx + 1) % 64 == 0):
-                torch.cuda.empty_cache()
-
-        if self.device.type == 'cuda':
-            torch.cuda.empty_cache()
+                    tasks = [(preds[i], gts[i] if gts is not None else None, t_list[i]) for i in range(bsz)]
+                    results = pool.map(_score_one, tasks) if pool is not None else map(_score_one, tasks)
+                    for _, t_idx, vals in results:
+                        for m_idx in range(n_metrics):
+                            frame_sums[t_idx, m_idx] += vals[m_idx]
+                        frame_counts[t_idx, 0] += 1.0
+        finally:
+            if pool is not None:
+                pool.shutdown(wait=True)
 
         packed = torch.cat([frame_sums, frame_counts], dim=1)
         if is_dist:

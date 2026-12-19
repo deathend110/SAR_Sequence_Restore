@@ -874,12 +874,12 @@ fi
 > **Goal Mode 执行纪律**：每完成一个勾选框即同步更新本文档对应 `[ ] → [x]` 与 `docs/33_step32_128_v2/progress_report.md` 实测台账；代码与关键配置改动后按阶段执行中文 `git commit`；遇到单测失败、NaN 或未达门禁时严格按 Gate 诊断树自愈，禁止静默跳过。
 
 ### Phase 0：Infra 升级、零解码缓存与 4090 显存探针
-- [ ] **0.1** 编写并运行 `scripts/build_33_step32_128_v2_splits.py`，产出 `docs/33_step32_128_v2/splits/` 并断言 `train_sub=2274`、`val_id=277`、`gap=600px > 512px`、与 `val_ood/test` 零交集。
-- [ ] **0.2** 编写并运行 `scripts/pack_33_step32_128_npy.py`，流式打包全部 7 套 `.npy` 至 `/dev/shm/sar33_npy_cache/`（及 NVMe 备份 `/var/tmp/cjz_sar33_npy_cache/`），抽检 20 帧与原 PNG 逐像素误差为 `0`。
-- [ ] **0.3** 落地 Section 2.3 的 6 项向后兼容源码升级（`train.py` TF32、`ucan_arch.py` 去块内同步、`ucan_v3_modules.py` 遥测守卫、`ucan_model.py` 可选 BF16、`ucan_sequence_arch.py` `backbone_freeze_mode`、`ucan_sequence_model.py` `backbone_warmup_iters` + loss finiteness、`sar_*_dataset.py` `.npy` mmap、`basicsr/data/__init__.py` `prefetch_factor`、高速双轨验证 + `prune_checkpoints.py` `--select-dataset/--keep-all-models`）。
-- [ ] **0.4** 编写并运行回归单测与 GPU 2 步冒烟测试（验证旧 `9×512` 协议、`.npy` vs PNG 数据一致、`encoder_only` & `none` 两种解冻模式 `iter 0` 恒等 `< 1e-6`、DDP `static_graph` 双卡 2 步无报错、双轨验证写库正常）。
-- [ ] **0.5** 编写并运行 `scripts/probe_vram_4090_v2.py`（空闲单卡 4090，`max_vram_gb=22.5`），将实测 4 档最优 `bs`（目标单卡 `20–22.5 GB`）写入 `docs/33_step32_128_v2/vram_probe_4090.json`。
-- [ ] **0.6** 编写 `scripts/generate_33_step32_128_v2_configs.py` 与 `scripts/run_ddp_4090.sh`，一键生成 Phase 1 & Phase 2 全部 YAML，并提交一次阶段 `git commit`。
+- [x] **0.1** 编写并运行 `scripts/build_33_step32_128_v2_splits.py`，产出 `docs/33_step32_128_v2/splits/` 并断言 `train_sub=2274`、`val_id=277`、`gap=600px > 512px`、与 `val_ood/test` 零交集。
+- [x] **0.2** 编写并运行 `scripts/pack_33_step32_128_npy.py`，流式打包全部 7 套 `.npy` 至 `/dev/shm/sar33_npy_cache/`（及 NVMe 备份 `/var/tmp/cjz_sar33_npy_cache/`），抽检 20 帧与原 PNG 逐像素误差为 `0`。
+- [x] **0.3** 落地 Section 2.3 的 6 项向后兼容源码升级（`train.py` TF32、`ucan_arch.py` 去块内同步、`ucan_v3_modules.py` 遥测守卫、`ucan_model.py` 可选 BF16、`ucan_sequence_arch.py` `backbone_freeze_mode`、`ucan_sequence_model.py` `backbone_warmup_iters` + loss finiteness、`sar_*_dataset.py` `.npy` mmap、`basicsr/data/__init__.py` `prefetch_factor`、高速双轨验证 + `prune_checkpoints.py` `--select-dataset/--keep-all-models`）。
+- [x] **0.4** 编写并运行回归单测与 GPU 2 步冒烟测试（验证旧 `9×512` 协议、`.npy` vs PNG 数据一致、`encoder_only` & `none` 两种解冻模式 `iter 0` 恒等 `< 1e-6`、DDP `static_graph` 双卡 2 步无报错、双轨验证写库正常）。
+- [x] **0.5** 编写并运行 `scripts/probe_vram_4090_v2.py`（空闲单卡 4090，`max_vram_gb=22.5`），将实测 4 档最优 `bs`（目标单卡 `20–22.5 GB`）写入 `docs/33_step32_128_v2/vram_probe_4090.json`。
+- [x] **0.6** 编写 `scripts/generate_33_step32_128_v2_configs.py` 与 `scripts/run_ddp_4090.sh`，一键生成 Phase 1 & Phase 2 全部 YAML，并提交一次阶段 `git commit`。
 
 ### Phase 1：Group A 同源双底座训练（`CUDA_VISIBLE_DEVICES=2,3`）
 - [ ] **1.1** 训练 `sar33v2_qh2p5_01_a_init_s42`（`qh2p5_ql1p5`, `65k iter`, `bs=7×2`），核验 `val_id` 收敛并确认 `net_g_best_psnr.pth` 软链有效。

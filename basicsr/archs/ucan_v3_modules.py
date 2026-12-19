@@ -592,6 +592,7 @@ class OrthoSepSpectralMod(nn.Module):
         f_rad: torch.Tensor,
         frame_cond: torch.Tensor,
         p_ap: torch.Tensor | None = None,
+        return_telemetry: bool = False,
     ) -> tuple[torch.Tensor, float]:
         """f_rad: [B, T, C, H, W], frame_cond: [B, T, cond_dim], p_ap: [B, T, 3, 1, W] 可选。"""
         bsz, t_count, ch, height, width = f_rad.shape
@@ -615,7 +616,7 @@ class OrthoSepSpectralMod(nn.Module):
             col_gate = torch.sigmoid(col_logits + 2.0 * (1.0 - q_col) - 0.8).to(dtype=delta.dtype)
             delta = delta * col_gate
         out = f_rad + delta
-        rms = float(delta.detach().float().square().mean().sqrt().item())
+        rms = float(delta.detach().float().square().mean().sqrt().item()) if return_telemetry else 0.0
         return out, rms
 
 
@@ -922,11 +923,15 @@ class AperturePhysicsCalibrator(nn.Module):
             beta_map = torch.einsum('btmhw,btmcw->btchw', w_bins, d_beta)
 
         f_rad = (f_enc.float() * (1.0 + gamma_map) + beta_map).to(dtype=f_enc.dtype)
-        histo_rms = float((f_rad.detach().float() - f_enc.detach().float()).square().mean().sqrt().item())
+        histo_rms = (
+            float((f_rad.detach().float() - f_enc.detach().float()).square().mean().sqrt().item())
+            if return_telemetry
+            else 0.0
+        )
 
         # 4. 距离-方位正交可分离频谱调制
         frame_cond = torch.cat([delta_z.mean(dim=2), ap_strip.mean(dim=2).to(delta_z.dtype)], dim=-1)
-        f_spec, spec_rms = self.spectral_mod(f_rad, frame_cond, p_ap=p_ap)
+        f_spec, spec_rms = self.spectral_mod(f_rad, frame_cond, p_ap=p_ap, return_telemetry=return_telemetry)
 
         # 5. 重叠区物理共识门控
         if self.overlap_gate is not None:

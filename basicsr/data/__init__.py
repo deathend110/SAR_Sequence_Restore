@@ -81,6 +81,8 @@ def build_dataloader(dataset, dataset_opt, num_gpu=1, dist=False, sampler=None, 
 
     dataloader_args['pin_memory'] = dataset_opt.get('pin_memory', False)
     dataloader_args['persistent_workers'] = dataset_opt.get('persistent_workers', False)
+    if dataloader_args.get('num_workers', 0) > 0 and dataset_opt.get('prefetch_factor') is not None:
+        dataloader_args['prefetch_factor'] = int(dataset_opt['prefetch_factor'])
 
     prefetch_mode = dataset_opt.get('prefetch_mode')
     if prefetch_mode == 'cpu':  # CPUPrefetcher

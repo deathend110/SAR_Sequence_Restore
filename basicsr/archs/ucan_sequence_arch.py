@@ -82,7 +82,15 @@ class UCANSequence(nn.Module):
             if self.token_interaction is not None or self.stage1_hlr is not None or self.stage2_hlr is not None:
                 raise ValueError('v3_opt cannot be enabled simultaneously with token_opt or hlr_opt')
             self.v3_enabled = True
-            self.freeze_encoder_forever = bool(v3_opt.get('freeze_encoder_forever', True))
+            freeze_mode_raw = v3_opt.get('backbone_freeze_mode', None)
+            if freeze_mode_raw is None:
+                self.backbone_freeze_mode = 'all' if bool(v3_opt.get('freeze_encoder_forever', True)) else 'none'
+            else:
+                self.backbone_freeze_mode = str(freeze_mode_raw).lower()
+                if self.backbone_freeze_mode not in ('all', 'encoder_only', 'none'):
+                    raise ValueError(f'Unsupported backbone_freeze_mode: {self.backbone_freeze_mode}')
+            # 当为 all 或 encoder_only 时编码端均永久冻结，在 forward 中走 no_grad 省显存并显著提速
+            self.freeze_encoder_forever = self.backbone_freeze_mode in ('all', 'encoder_only')
             causal_mode = str(v3_opt.get('causal_mode', 'full')).lower()
             aperture_length = v3_opt.get('aperture_length', None)
             base_ch = int(backbone_opt.get('embed_dim', 48))
@@ -131,7 +139,7 @@ class UCANSequence(nn.Module):
                 self.stage2_v3 = WaveletDiffSparseRetriever(**s2_v3_cfg)
                 self.stage2_v3.reset_zero_init_branches()
 
-            if self.freeze_encoder_forever:
+            if self.backbone_freeze_mode == 'all':
                 # 永久冻结原始 UCAN 主干权重（含 conv_first+rg_1+rg_2 及 rg_3+rg_4 原始权重），杜绝单帧先验漂移
                 for p in self.backbone.parameters():
                     p.requires_grad = False
@@ -141,6 +149,16 @@ class UCANSequence(nn.Module):
                         if tail_mod is not None:
                             for p in tail_mod.parameters():
                                 p.requires_grad = True
+            elif self.backbone_freeze_mode == 'encoder_only':
+                # 仅冻结编码端 (conv_first, patch_embed, rg_1, rg_2)，放开解码端 (rg_3, rg_4, norm, conv_after_body, conv_last)
+                for enc_mod in (
+                    self.backbone.conv_first,
+                    self.backbone.patch_embed,
+                    self.backbone.rg_1,
+                    self.backbone.rg_2,
+                ):
+                    for p in enc_mod.parameters():
+                        p.requires_grad = False
 
     def load_backbone_state_dict(self, state_dict: dict, strict: bool = True):
         """从单帧 UCAN 或 UCANSequence checkpoint 中精确加载骨干权重（绝不重置新增模块的零初始化）。"""

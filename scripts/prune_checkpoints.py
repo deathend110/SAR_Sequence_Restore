@@ -1,4 +1,4 @@
-"""训练结束后自动清理中间检查点，只保留最优 PSNR、最优 SSIM 和最后一次（latest/last）。"""
+"""训练结束后按指定验证集自动创建最优检查点软链，支持仅清理优化器 .state 并保留全部 .pth。"""
 
 import argparse
 import json
@@ -7,24 +7,35 @@ import re
 from pathlib import Path
 
 
-def _parse_val_history(exp_dir: Path) -> list[dict]:
-    """优先读取 val_history.json；若为单帧训练则解析最新 train_*.log。"""
+def _parse_val_history(exp_dir: Path, select_dataset: str | None = None) -> list[dict]:
+    """优先读取 val_history.json（支持按 dataset 子串筛选，如 val_id）；若无则解析最新 train_*.log。"""
     hist_file = exp_dir / 'val_history.json'
     if hist_file.is_file():
         data = json.loads(hist_file.read_text(encoding='utf-8'))
+        # 若指定 select_dataset，优先只保留匹配记录；若无匹配则回退全部记录保证向后兼容
+        if select_dataset:
+            matched = [e for e in data if select_dataset in str(e.get('dataset', ''))]
+            if matched:
+                data = matched
         records = []
         for entry in data:
             metrics = entry.get('metrics', {})
             per_frame = entry.get('per_frame', {})
+            regional = entry.get('regional', {}) if isinstance(entry.get('regional'), dict) else {}
             psnr_list = per_frame.get('psnr') if isinstance(per_frame, dict) else None
             # 兼容 9 帧 (中心 F4) 与 33 帧 (中心 F16) 等任意奇数帧序列
             center_idx = (len(psnr_list) // 2) if isinstance(psnr_list, list) and len(psnr_list) > 0 else None
             f4_psnr = float(psnr_list[center_idx]) if center_idx is not None else None
+            lcore_psnr = regional.get('l_core_psnr')
+            if lcore_psnr is None and isinstance(psnr_list, list) and len(psnr_list) == 33:
+                lcore_psnr = sum(psnr_list[12:21]) / 9.0
             records.append({
                 'iter': int(entry['iter']),
+                'dataset': str(entry.get('dataset', '')),
                 'psnr': float(metrics.get('psnr', float('-inf'))),
                 'ssim': float(metrics.get('ssim', float('-inf'))),
                 'f4_psnr': f4_psnr,
+                'lcore_psnr': float(lcore_psnr) if lcore_psnr is not None else None,
             })
         return records
 
@@ -52,27 +63,34 @@ def _parse_val_history(exp_dir: Path) -> list[dict]:
                 if last_iter is not None:
                     records.append({
                         'iter': int(last_iter),
+                        'dataset': '',
                         'psnr': float(m_p.group(1)),
                         'ssim': float(m_s.group(1)),
+                        'f4_psnr': None,
+                        'lcore_psnr': None,
                     })
                 i += 3
                 continue
         i += 1
 
     if best_psnr_from_log is not None and best_ssim_from_log is not None:
-        records.append({'iter': best_psnr_from_log[0], 'psnr': best_psnr_from_log[1], 'ssim': float('-inf')})
-        records.append({'iter': best_ssim_from_log[0], 'psnr': float('-inf'), 'ssim': best_ssim_from_log[1]})
+        records.append({'iter': best_psnr_from_log[0], 'dataset': '', 'psnr': best_psnr_from_log[1], 'ssim': float('-inf'), 'f4_psnr': None, 'lcore_psnr': None})
+        records.append({'iter': best_ssim_from_log[0], 'dataset': '', 'psnr': float('-inf'), 'ssim': best_ssim_from_log[1], 'f4_psnr': None, 'lcore_psnr': None})
     return records
 
 
-def prune_experiment(exp_dir: Path, dry_run: bool = False) -> dict:
-    """只保留最优 PSNR、最优 SSIM 和 last/latest 检查点与对应 training_state，其余一律删除。"""
+def prune_experiment(
+    exp_dir: Path,
+    dry_run: bool = False,
+    select_dataset: str | None = None,
+    keep_all_models: bool = False,
+) -> dict:
+    """创建最优软链；keep_all_models=True 时永久保留全部 net_g_*.pth 仅删除 .state。"""
     models_dir = exp_dir / 'models'
     states_dir = exp_dir / 'training_states'
     if not models_dir.is_dir():
         raise FileNotFoundError(f'Models directory not found: {models_dir}')
 
-    # 扫描现有整数 iter 的 .pth 文件
     iter_to_pth = {}
     for p in models_dir.iterdir():
         if p.is_symlink() or not p.is_file():
@@ -84,12 +102,9 @@ def prune_experiment(exp_dir: Path, dry_run: bool = False) -> dict:
     if not iter_to_pth:
         raise FileNotFoundError(f'No numbered net_g_<iter>.pth found in {models_dir}')
 
-    records = _parse_val_history(exp_dir)
-    # 仅在确实保存了对应 iter 模型文件的验证记录中选择最优
+    records = _parse_val_history(exp_dir, select_dataset=select_dataset)
     saved_records = [r for r in records if r['iter'] in iter_to_pth]
     if not saved_records:
-        # 若训练结束时最新模型保存为 net_g_latest.pth 且最后一次验证在 total_iter 但没有对应编号 pth，
-        # 回退匹配最接近的保存点，或允许 latest 对应最大 iter
         saved_records = records
 
     last_iter = max(iter_to_pth.keys())
@@ -105,33 +120,42 @@ def prune_experiment(exp_dir: Path, dry_run: bool = False) -> dict:
         best_f4_rec['iter'] if (best_f4_rec is not None and best_f4_rec['iter'] in iter_to_pth) else None
     )
 
+    lcore_records = [r for r in saved_records if r.get('lcore_psnr') is not None]
+    best_lcore_rec = max(lcore_records, key=lambda r: (r['lcore_psnr'], r['iter'])) if lcore_records else None
+    best_lcore_iter = (
+        best_lcore_rec['iter'] if (best_lcore_rec is not None and best_lcore_rec['iter'] in iter_to_pth) else None
+    )
+
     keep_iters = {best_psnr_iter, best_ssim_iter, last_iter}
     if best_f4_iter is not None:
         keep_iters.add(best_f4_iter)
+    if best_lcore_iter is not None:
+        keep_iters.add(best_lcore_iter)
     latest_path = models_dir / 'net_g_latest.pth'
 
     removed_models = []
     removed_states = []
     bytes_freed = 0
 
-    for p in sorted(models_dir.iterdir()):
-        if p.name in ('net_g_best_psnr.pth', 'net_g_best_ssim.pth', 'net_g_best_f4.pth'):
-            continue
-        if p.name == 'net_g_latest.pth':
-            continue
-        m = re.fullmatch(r'net_g_(\d+)\.pth', p.name)
-        if m and int(m.group(1)) in keep_iters:
-            continue
-        if p.is_file() or p.is_symlink():
-            bytes_freed += p.stat().st_size if p.is_file() and not p.is_symlink() else 0
-            removed_models.append(p.name)
-            if not dry_run:
-                p.unlink()
+    if not keep_all_models:
+        for p in sorted(models_dir.iterdir()):
+            if p.name in ('net_g_best_psnr.pth', 'net_g_best_ssim.pth', 'net_g_best_f4.pth', 'net_g_best_lcore.pth'):
+                continue
+            if p.name == 'net_g_latest.pth':
+                continue
+            m = re.fullmatch(r'net_g_(\d+)\.pth', p.name)
+            if m and int(m.group(1)) in keep_iters:
+                continue
+            if p.is_file() or p.is_symlink():
+                bytes_freed += p.stat().st_size if p.is_file() and not p.is_symlink() else 0
+                removed_models.append(p.name)
+                if not dry_run:
+                    p.unlink()
 
     if states_dir.is_dir():
         for p in sorted(states_dir.iterdir()):
             m = re.fullmatch(r'(\d+)\.state', p.name)
-            if m and int(m.group(1)) in keep_iters:
+            if (not keep_all_models) and m and int(m.group(1)) in keep_iters:
                 continue
             if p.is_file() or p.is_symlink():
                 bytes_freed += p.stat().st_size if p.is_file() and not p.is_symlink() else 0
@@ -139,7 +163,6 @@ def prune_experiment(exp_dir: Path, dry_run: bool = False) -> dict:
                 if not dry_run:
                     p.unlink()
 
-    # 创建便于下游评估引用的符号链接 net_g_best_psnr.pth / net_g_best_ssim.pth（若含 F4 指标则同步建 net_g_best_f4.pth）
     if not dry_run:
         links = [
             ('net_g_best_psnr.pth', best_psnr_iter),
@@ -147,6 +170,8 @@ def prune_experiment(exp_dir: Path, dry_run: bool = False) -> dict:
         ]
         if best_f4_iter is not None:
             links.append(('net_g_best_f4.pth', best_f4_iter))
+        if best_lcore_iter is not None:
+            links.append(('net_g_best_lcore.pth', best_lcore_iter))
         for alias, target_iter in links:
             alias_path = models_dir / alias
             if alias_path.exists() or alias_path.is_symlink():
@@ -156,14 +181,19 @@ def prune_experiment(exp_dir: Path, dry_run: bool = False) -> dict:
     manifest = {
         'exp_dir': str(exp_dir),
         'dry_run': dry_run,
+        'select_dataset': select_dataset,
+        'keep_all_models': keep_all_models,
         'best_psnr': {'iter': best_psnr_iter, 'val': best_psnr_rec['psnr']},
         'best_ssim': {'iter': best_ssim_iter, 'val': best_ssim_rec['ssim']},
         'best_f4_psnr': (
             {'iter': best_f4_iter, 'val': best_f4_rec['f4_psnr']} if best_f4_iter is not None else None
         ),
+        'best_lcore_psnr': (
+            {'iter': best_lcore_iter, 'val': best_lcore_rec['lcore_psnr']} if best_lcore_iter is not None else None
+        ),
         'last_iter': last_iter,
         'has_latest_file': latest_path.exists(),
-        'kept_iters': sorted(keep_iters),
+        'kept_iters': sorted(iter_to_pth.keys()) if keep_all_models else sorted(keep_iters),
         'removed_models': removed_models,
         'removed_states': removed_states,
         'bytes_freed': bytes_freed,
@@ -178,9 +208,16 @@ def prune_experiment(exp_dir: Path, dry_run: bool = False) -> dict:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--exp-dir', required=True, help='实验输出目录，如 experiments/ucan_seq_C_s42')
+    parser.add_argument('--select-dataset', default='val_id', help='优先按该 dataset 子串选优（无匹配则回退全部）')
+    parser.add_argument('--keep-all-models', action='store_true', help='保留全部 net_g_*.pth，仅清理优化器 .state')
     parser.add_argument('--dry-run', action='store_true', help='仅打印将删除的文件，不实际删除')
     args = parser.parse_args()
-    manifest = prune_experiment(Path(args.exp_dir), dry_run=args.dry_run)
+    manifest = prune_experiment(
+        Path(args.exp_dir),
+        dry_run=args.dry_run,
+        select_dataset=args.select_dataset,
+        keep_all_models=args.keep_all_models,
+    )
     print(json.dumps(manifest, ensure_ascii=False, indent=2))
 
 

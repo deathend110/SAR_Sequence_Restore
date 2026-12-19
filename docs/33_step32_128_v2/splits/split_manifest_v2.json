@@ -1,0 +1,49 @@
+{
+  "split_scheme": "v2: Pixel-disjoint range-buffered val_id (gap=600px>512px) + sar_figure val_ood + locked city1_histeq test",
+  "counts": {
+    "train_sub.txt": 2274,
+    "val_id.txt": 277,
+    "buffer_excluded.txt": 129,
+    "val_ood.txt": 225,
+    "test.txt": 396
+  },
+  "scenes": {
+    "bangkok": {
+      "train_sub_seqs": 442,
+      "buffer_seqs": 34,
+      "val_id_seqs": 68,
+      "range_gap_px": 600
+    },
+    "city2_histeq": {
+      "train_sub_seqs": 342,
+      "buffer_seqs": 18,
+      "val_id_seqs": 36,
+      "range_gap_px": 600
+    },
+    "filed": {
+      "train_sub_seqs": 475,
+      "buffer_seqs": 19,
+      "val_id_seqs": 57,
+      "range_gap_px": 600
+    },
+    "port": {
+      "train_sub_seqs": 580,
+      "buffer_seqs": 29,
+      "val_id_seqs": 58,
+      "range_gap_px": 600
+    },
+    "suburb": {
+      "train_sub_seqs": 435,
+      "buffer_seqs": 29,
+      "val_id_seqs": 58,
+      "range_gap_px": 600
+    }
+  },
+  "sha256": {
+    "train_sub.txt": "665d8a10294b13edeb690c3b0b97dbb0aa639652e3abf6ca9aefc9d7a65b43c9",
+    "val_id.txt": "c30653b986caf6cd2141748b5c8dfd77abbe84759e0330f5d112665950517435",
+    "buffer_excluded.txt": "509cf435e94cf44609173fbd122bca4ce4bb064e400609818eb18b62cdbf2d92",
+    "val_ood.txt": "5cf244ab7bcffc967d2258bebab2b0ea4a8651152851edae577cfdd6c9cd3bac",
+    "test.txt": "76efba2f3c130ce18963204966254a601b6af3f5dbd4c8b05e9ac7907763a21c"
+  }
+}

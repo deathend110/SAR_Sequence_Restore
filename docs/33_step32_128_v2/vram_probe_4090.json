@@ -1,0 +1,172 @@
+{
+  "gpu_name": "NVIDIA GeForce RTX 4090",
+  "gpu_total_gb": 23.64,
+  "max_vram_gb": 22.5,
+  "target_window_gb": [
+    20.0,
+    22.5
+  ],
+  "tiers": {
+    "01_A_init": {
+      "label": "01_A_init",
+      "model_type": "UCANModel",
+      "recommended_bs": 7,
+      "peak_allocated_gb": 18.342,
+      "peak_reserved_gb": 20.17,
+      "step_time_ms": 456.46,
+      "samples_per_sec": 15.335,
+      "tested": [
+        {
+          "batch_size": 6,
+          "peak_allocated_gb": 15.763,
+          "peak_reserved_gb": 17.367,
+          "step_time_ms": 580.67,
+          "samples_per_sec": 10.333,
+          "safe": true
+        },
+        {
+          "batch_size": 7,
+          "peak_allocated_gb": 18.342,
+          "peak_reserved_gb": 20.17,
+          "step_time_ms": 456.46,
+          "samples_per_sec": 15.335,
+          "safe": true
+        },
+        {
+          "batch_size": 8,
+          "peak_allocated_gb": 20.921,
+          "peak_reserved_gb": 23.012,
+          "step_time_ms": 468.46,
+          "samples_per_sec": 17.077,
+          "safe": false
+        }
+      ]
+    },
+    "02_V5_Single": {
+      "label": "02_V5_Single",
+      "model_type": "APStatSingleModel",
+      "recommended_bs": 56,
+      "peak_allocated_gb": 21.159,
+      "peak_reserved_gb": 21.385,
+      "step_time_ms": 464.69,
+      "samples_per_sec": 120.511,
+      "tested": [
+        {
+          "batch_size": 48,
+          "peak_allocated_gb": 18.143,
+          "peak_reserved_gb": 18.314,
+          "step_time_ms": 396.72,
+          "samples_per_sec": 120.992,
+          "safe": true
+        },
+        {
+          "batch_size": 52,
+          "peak_allocated_gb": 19.651,
+          "peak_reserved_gb": 19.801,
+          "step_time_ms": 337.49,
+          "samples_per_sec": 154.076,
+          "safe": true
+        },
+        {
+          "batch_size": 56,
+          "peak_allocated_gb": 21.159,
+          "peak_reserved_gb": 21.385,
+          "step_time_ms": 464.69,
+          "samples_per_sec": 120.511,
+          "safe": true
+        },
+        {
+          "batch_size": 60,
+          "peak_allocated_gb": 22.667,
+          "peak_reserved_gb": 22.895,
+          "step_time_ms": 400.14,
+          "samples_per_sec": 149.946,
+          "safe": false
+        }
+      ]
+    },
+    "V31_DecOnly": {
+      "label": "V31_DecOnly",
+      "model_type": "UCANSequenceModel",
+      "recommended_bs": 8,
+      "peak_allocated_gb": 20.037,
+      "peak_reserved_gb": 22.057,
+      "step_time_ms": 13515.27,
+      "samples_per_sec": 0.592,
+      "tested": [
+        {
+          "batch_size": 6,
+          "peak_allocated_gb": 17.234,
+          "peak_reserved_gb": 20.111,
+          "step_time_ms": 10051.62,
+          "samples_per_sec": 0.597,
+          "safe": true
+        },
+        {
+          "batch_size": 7,
+          "peak_allocated_gb": 20.09,
+          "peak_reserved_gb": 22.359,
+          "step_time_ms": 11733.81,
+          "samples_per_sec": 0.597,
+          "safe": true
+        },
+        {
+          "batch_size": 8,
+          "peak_allocated_gb": 20.037,
+          "peak_reserved_gb": 22.057,
+          "step_time_ms": 13515.27,
+          "samples_per_sec": 0.592,
+          "safe": true
+        },
+        {
+          "batch_size": 9,
+          "peak_allocated_gb": 22.528,
+          "peak_reserved_gb": 22.758,
+          "step_time_ms": 15317.69,
+          "samples_per_sec": 0.588,
+          "safe": false
+        }
+      ]
+    },
+    "V31_FullUnfreeze": {
+      "label": "V31_FullUnfreeze",
+      "model_type": "UCANSequenceModel",
+      "recommended_bs": 7,
+      "peak_allocated_gb": 20.398,
+      "peak_reserved_gb": 21.531,
+      "step_time_ms": 18276.71,
+      "samples_per_sec": 0.383,
+      "tested": [
+        {
+          "batch_size": 5,
+          "peak_allocated_gb": 17.016,
+          "peak_reserved_gb": 20.592,
+          "step_time_ms": 13104.4,
+          "samples_per_sec": 0.382,
+          "safe": true
+        },
+        {
+          "batch_size": 6,
+          "peak_allocated_gb": 17.501,
+          "peak_reserved_gb": 20.936,
+          "step_time_ms": 15654.89,
+          "samples_per_sec": 0.383,
+          "safe": true
+        },
+        {
+          "batch_size": 7,
+          "peak_allocated_gb": 20.398,
+          "peak_reserved_gb": 21.531,
+          "step_time_ms": 18276.71,
+          "samples_per_sec": 0.383,
+          "safe": true
+        },
+        {
+          "batch_size": 8,
+          "oom": true,
+          "safe": false
+        }
+      ]
+    }
+  }
+}

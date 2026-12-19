@@ -4,6 +4,7 @@
 # License: Apache-2.0; see docs/third_party/UCAN_LICENSE.
 # 本地兼容修改见 docs/UCAN_integration.md；保持上游主干与参数命名。
 import math
+import os
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -16,8 +17,13 @@ from .arch_util import to_2tuple, trunc_normal_
 from .swinir_arch import DropPath
 
 
+_ENABLE_BLOCK_NAN_CHECK = os.environ.get('UCAN_STRICT_NAN_CHECK', '0') == '1'
+
+
 def has_nan_or_inf(tensor: torch.Tensor) -> bool:
-    """Returns True if tensor contains any NaN or ±Inf."""
+    """默认关闭高频块内 GPU->CPU 同步；调试时设置 UCAN_STRICT_NAN_CHECK=1 可恢复逐块校验。"""
+    if not _ENABLE_BLOCK_NAN_CHECK:
+        return False
     return not torch.isfinite(tensor).all()
 
 

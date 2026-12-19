@@ -1,3 +1,4 @@
+import json
 import random
 from pathlib import Path
 
@@ -69,55 +70,103 @@ class SARSingleDataset(data.Dataset):
 
         root_L = Path(opt['dataroot_lq'])
         root_H = Path(opt['dataroot_gt'])
-        for root in (root_L, root_H):
-            if not root.is_dir():
-                raise FileNotFoundError(f'Dataset directory not found: {root}')
+        # 自动检测 .npy 零解码缓存模式（dataroot_lq/gt 指向 <tag>.npy，同目录需有 index.json）
+        self._use_npy = root_L.suffix == '.npy' and root_H.suffix == '.npy'
+        self._lq_npy_path = str(root_L) if self._use_npy else None
+        self._gt_npy_path = str(root_H) if self._use_npy else None
+        self._lq_mmap = None
+        self._gt_mmap = None
 
         split_file = opt.get('split_file')
-        if split_file:
-            with open(split_file, encoding='utf-8') as stream:
-                sequence_names = [line.strip() for line in stream if line.strip()]
-            if len(sequence_names) != len(set(sequence_names)):
-                raise ValueError(f'Duplicate sequence names in split_file: {split_file}')
-            for name in sequence_names:
-                if name in ('.', '..') or '/' in name or '\\' in name:
-                    raise ValueError(f'Expected a sequence folder name in {split_file}: {name}')
-        else:
-            names_L = {path.name for path in root_L.iterdir() if path.is_dir()}
-            names_H = {path.name for path in root_H.iterdir() if path.is_dir()}
-            if names_L != names_H:
+        if self._use_npy:
+            for p in (root_L, root_H):
+                if not p.is_file():
+                    raise FileNotFoundError(f'Dataset .npy file not found: {p}')
+            idx_path = root_H.parent / 'index.json'
+            if not idx_path.is_file():
+                raise FileNotFoundError(f'Missing index.json beside {root_H}')
+            meta = json.loads(idx_path.read_text(encoding='utf-8'))
+            if int(meta['num_frames']) != self.num_frames:
+                raise ValueError(f'num_frames mismatch: dataset={self.num_frames}, index={meta["num_frames"]}')
+            if int(meta['height']) != self.frame_height or int(meta['width']) != self.frame_width:
                 raise ValueError(
-                    f'Sequence mismatch: missing in {root_H}: {sorted(names_L - names_H)}; '
-                    f'missing in {root_L}: {sorted(names_H - names_L)}'
+                    f'shape mismatch: dataset=({self.frame_height},{self.frame_width}), '
+                    f'index=({meta["height"]},{meta["width"]})'
                 )
-            sequence_names = sorted(names_L)
-
-        # 每条 sequence 按 F0～F8 展开为独立单帧样本，保留原始顺序。
-        self.samples = []
-        for sequence_name in sequence_names:
+            name_to_idx = {name: i for i, name in enumerate(meta['sequence_names'])}
+            if split_file:
+                with open(split_file, encoding='utf-8') as stream:
+                    sequence_names = [line.strip() for line in stream if line.strip()]
+                if len(sequence_names) != len(set(sequence_names)):
+                    raise ValueError(f'Duplicate sequence names in split_file: {split_file}')
+            else:
+                sequence_names = list(meta['sequence_names'])
+            self.samples = []
+            for sequence_name in sequence_names:
+                if sequence_name not in name_to_idx:
+                    raise KeyError(f'Sequence {sequence_name} missing in {idx_path}')
+                seq_idx = name_to_idx[sequence_name]
+                for frame_idx in range(self.num_frames):
+                    self.samples.append((seq_idx, sequence_name, frame_idx))
+        else:
             for root in (root_L, root_H):
-                sequence_dir = root / sequence_name
-                if not sequence_dir.is_dir():
-                    raise FileNotFoundError(f'Sequence directory not found: {sequence_dir}')
-            for frame_idx in range(self.num_frames):
-                filename = f'{frame_idx:03d}.png'
-                L_path = root_L / sequence_name / filename
-                H_path = root_H / sequence_name / filename
-                for path in (L_path, H_path):
-                    if not path.is_file():
-                        raise FileNotFoundError(f'Paired frame not found: {path}')
-                self.samples.append((str(L_path), str(H_path), sequence_name, frame_idx))
+                if not root.is_dir():
+                    raise FileNotFoundError(f'Dataset directory not found: {root}')
+
+            if split_file:
+                with open(split_file, encoding='utf-8') as stream:
+                    sequence_names = [line.strip() for line in stream if line.strip()]
+                if len(sequence_names) != len(set(sequence_names)):
+                    raise ValueError(f'Duplicate sequence names in split_file: {split_file}')
+                for name in sequence_names:
+                    if name in ('.', '..') or '/' in name or '\\' in name:
+                        raise ValueError(f'Expected a sequence folder name in {split_file}: {name}')
+            else:
+                names_L = {path.name for path in root_L.iterdir() if path.is_dir()}
+                names_H = {path.name for path in root_H.iterdir() if path.is_dir()}
+                if names_L != names_H:
+                    raise ValueError(
+                        f'Sequence mismatch: missing in {root_H}: {sorted(names_L - names_H)}; '
+                        f'missing in {root_L}: {sorted(names_H - names_L)}'
+                    )
+                sequence_names = sorted(names_L)
+
+            # 每条 sequence 按 F0～F8 展开为独立单帧样本，保留原始顺序。
+            self.samples = []
+            for sequence_name in sequence_names:
+                for root in (root_L, root_H):
+                    sequence_dir = root / sequence_name
+                    if not sequence_dir.is_dir():
+                        raise FileNotFoundError(f'Sequence directory not found: {sequence_dir}')
+                for frame_idx in range(self.num_frames):
+                    filename = f'{frame_idx:03d}.png'
+                    L_path = root_L / sequence_name / filename
+                    H_path = root_H / sequence_name / filename
+                    for path in (L_path, H_path):
+                        if not path.is_file():
+                            raise FileNotFoundError(f'Paired frame not found: {path}')
+                    self.samples.append((str(L_path), str(H_path), sequence_name, frame_idx))
 
     def __getitem__(self, index):
-        L_path, H_path, sequence_name, frame_idx = self.samples[index]
-        img_L = cv2.imread(L_path, cv2.IMREAD_GRAYSCALE)
-        img_H = cv2.imread(H_path, cv2.IMREAD_GRAYSCALE)
-        expected_shape = (self.frame_height, self.frame_width)
-        for img, path in ((img_L, L_path), (img_H, H_path)):
-            if img is None:
-                raise ValueError(f'Cannot decode SAR image: {path}')
-            if img.shape != expected_shape:
-                raise ValueError(f'Expected image shape {expected_shape}, got {img.shape}: {path}')
+        if self._use_npy:
+            if self._lq_mmap is None:
+                self._lq_mmap = np.load(self._lq_npy_path, mmap_mode='r')
+                self._gt_mmap = np.load(self._gt_npy_path, mmap_mode='r')
+            seq_idx, sequence_name, frame_idx = self.samples[index]
+            img_L = np.array(self._lq_mmap[seq_idx, frame_idx], copy=True)
+            img_H = np.array(self._gt_mmap[seq_idx, frame_idx], copy=True)
+            L_path = f'{sequence_name}/{frame_idx:03d}.png'
+            H_path = f'{sequence_name}/{frame_idx:03d}.png'
+        else:
+            L_path, H_path, sequence_name, frame_idx = self.samples[index]
+            img_L = cv2.imread(L_path, cv2.IMREAD_GRAYSCALE)
+            img_H = cv2.imread(H_path, cv2.IMREAD_GRAYSCALE)
+            expected_shape = (self.frame_height, self.frame_width)
+            for img, path in ((img_L, L_path), (img_H, H_path)):
+                if img is None:
+                    raise ValueError(f'Cannot decode SAR image: {path}')
+                if img.shape != expected_shape:
+                    raise ValueError(f'Expected image shape {expected_shape}, got {img.shape}: {path}')
 
         if self.opt['phase'] == 'train':
             if self.crop_height is not None and self.crop_width is not None:

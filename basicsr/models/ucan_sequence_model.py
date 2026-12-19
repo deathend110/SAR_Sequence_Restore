@@ -88,6 +88,8 @@ class UCANSequenceModel(SequenceDistributedValidationMixin, SRModel):
         self.use_bf16_val = bool(val_opt.get('use_bf16_val', False))
 
         self.freeze_backbone_iters = int(train_opt.get('freeze_backbone_iters', 0))
+        self.backbone_warmup_iters = int(train_opt.get('backbone_warmup_iters', 0))
+        self._backbone_group_idx: int | None = None
         self.grad_clip_norm = float(train_opt.get('grad_clip_norm', 0.0))
         self.mse_loss_weight = float(train_opt.get('mse_loss_weight', 0.0))
         self.l_region_weight = float(train_opt.get('l_region_weight', 1.0))
@@ -105,14 +107,20 @@ class UCANSequenceModel(SequenceDistributedValidationMixin, SRModel):
         self.ssim_loss_weight = float(train_opt.get('ssim_loss_weight', 0.0))
 
         bare = self.get_bare_model(self.net_g)
-        self._backbone_params = [p for k, p in bare.named_parameters() if k.startswith('backbone.')]
+        # 仅收集需要梯度的 backbone 参数（encoder_only 模式下仅含解码端）
+        self._backbone_params = [
+            p for k, p in bare.named_parameters() if k.startswith('backbone.') and p.requires_grad
+        ]
         self._weight_cache = {}
         self._ssim_window_cache = {}
 
         if self.amp_dtype is not None:
             logger.info(f'Mixed-precision autocast enabled for forward: amp_dtype={self.amp_dtype} (losses in FP32).')
         if self.freeze_backbone_iters > 0:
-            logger.info(f'Freeze backbone updates for first {self.freeze_backbone_iters} iters (DDP static_graph safe).')
+            logger.info(
+                f'Freeze backbone updates for first {self.freeze_backbone_iters} iters '
+                f'(warmup={self.backbone_warmup_iters}, trainable_tensors={len(self._backbone_params)}, DDP static_graph safe).'
+            )
         if any(
             (
                 self.mse_loss_weight > 0.0,
@@ -192,6 +200,7 @@ class UCANSequenceModel(SequenceDistributedValidationMixin, SRModel):
             param_groups = []
             desc = []
             if backbone_params:
+                self._backbone_group_idx = len(param_groups)
                 param_groups.append({'params': backbone_params, 'lr': float(backbone_lr)})
                 desc.append(f'backbone_lr={float(backbone_lr):.3e} ({len(backbone_params)} tensors)')
             if lora_params:
@@ -208,6 +217,18 @@ class UCANSequenceModel(SequenceDistributedValidationMixin, SRModel):
             logger.info('Differential LR: ' + ', '.join(desc) + '.')
             self.optimizer_g = self.get_optimizer(optim_type, param_groups, lr=base_lr, **optim_cfg)
         self.optimizers.append(self.optimizer_g)
+
+    def update_learning_rate(self, current_iter, warmup_iter=-1):
+        """标准余弦退火 + 解冻后骨干学习率平滑线性爬坡（避免解冻瞬间 LR 阶跃冲击）。"""
+        super().update_learning_rate(current_iter, warmup_iter=warmup_iter)
+        if (
+            getattr(self, '_backbone_group_idx', None) is not None
+            and getattr(self, 'backbone_warmup_iters', 0) > 0
+            and current_iter > self.freeze_backbone_iters
+            and current_iter <= self.freeze_backbone_iters + self.backbone_warmup_iters
+        ):
+            ramp = float(current_iter - self.freeze_backbone_iters) / float(self.backbone_warmup_iters)
+            self.optimizer_g.param_groups[self._backbone_group_idx]['lr'] *= ramp
 
     def _get_canonical_weights(self, width: int, device: torch.device, dtype: torch.dtype) -> torch.Tensor:
         """构造并缓存标准 T 帧的 H/L 空间权重图 [T, 1, 1, W]，均值严格归一化为 1.0。"""
@@ -390,6 +411,9 @@ class UCANSequenceModel(SequenceDistributedValidationMixin, SRModel):
                 l_ext = cri_extra(pred_flat, gt_flat, weight=w_arg)
             l_total = l_total + l_ext
             loss_dict[log_key] = l_ext
+
+        if not torch.isfinite(l_total):
+            raise FloatingPointError(f'Non-finite loss detected at iter {current_iter}: {loss_dict}')
 
         l_total.backward()
 
