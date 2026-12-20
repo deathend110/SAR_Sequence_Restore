@@ -882,11 +882,11 @@ fi
 - [x] **0.6** 编写 `scripts/generate_33_step32_128_v2_configs.py` 与 `scripts/run_ddp_4090.sh`，一键生成 Phase 1 & Phase 2 全部 YAML，并提交一次阶段 `git commit`。
 
 ### Phase 1：Group A 同源双底座训练（`CUDA_VISIBLE_DEVICES=2,3`）
-- [ ] **1.1** 训练 `sar33v2_qh2p5_01_a_init_s42`（`qh2p5_ql1p5`, `65k iter`, `bs=7×2`），核验 `val_id` 收敛并确认 `net_g_best_psnr.pth` 软链有效。
-- [ ] **1.2** 训练 `sar33v2_q2_01_a_init_s42`（`q2`, `65k iter`, `bs=7×2`），核验 `val_id` 收敛并确认软链有效。
-- [ ] **1.3** 训练 `sar33v2_qh2p5_02_v5_single_s42`（`qh2p5_ql1p5`, `18k iter`, `bs=56×2`）。
-- [ ] **1.4** 训练 `sar33v2_q2_02_v5_single_s42`（`q2`, `18k iter`, `bs=56×2`）。
-- [ ] **1.5** 记录 Phase 1 四底座在 `val_id` 与 `val_ood` 上的汇总表至 `progress_report.md`（**Gate 1 验收通过**）。
+- [x] **1.1** 训练 `sar33v2_qh2p5_01_a_init_s42`（`qh2p5_ql1p5`, `65k iter`, `bs=7×2`），核验 `val_id` 收敛并确认 `net_g_best_psnr.pth` 软链有效。
+- [x] **1.2** 训练 `sar33v2_q2_01_a_init_s42`（`q2`, `65k iter`, `bs=7×2`），核验 `val_id` 收敛并确认软链有效。
+- [x] **1.3** 训练 `sar33v2_qh2p5_02_v5_single_s42`（`qh2p5_ql1p5`, `18k iter`, `bs=56×2`）。
+- [x] **1.4** 训练 `sar33v2_q2_02_v5_single_s42`（`q2`, `18k iter`, `bs=56×2`）。
+- [x] **1.5** 记录 Phase 1 四底座在 `val_id` 与 `val_ood` 上的汇总表至 `progress_report.md`（**Gate 1 验收通过**）。
 
 ### Phase 2：`qh2p5_ql1p5` 三档渐进解冻与策略消融
 - [ ] **2.1** 训练 **Exp-1**（`sar33v2_abl_qh2p5_e1_deconly_s42`：`encoder_only` 解码端解冻，`2000 iter`, `bs=8×2`, `L_base`），完整保留每 400 iter `.pth` 并在 `val_id / val_ood` 上评测全轨迹与 `iso_F16`。
