@@ -89,6 +89,7 @@ class UCANSequenceModel(SequenceDistributedValidationMixin, SRModel):
 
         self.freeze_backbone_iters = int(train_opt.get('freeze_backbone_iters', 0))
         self.backbone_warmup_iters = int(train_opt.get('backbone_warmup_iters', 0))
+        self.grad_accum_steps = max(1, int(train_opt.get('grad_accum_steps', 1)))
         self._backbone_group_idx: int | None = None
         self.grad_clip_norm = float(train_opt.get('grad_clip_norm', 0.0))
         self.mse_loss_weight = float(train_opt.get('mse_loss_weight', 0.0))
@@ -160,6 +161,7 @@ class UCANSequenceModel(SequenceDistributedValidationMixin, SRModel):
 
         self.setup_optimizers()
         self.setup_schedulers()
+        self.optimizer_g.zero_grad()
 
     def setup_optimizers(self):
         train_opt = self.opt['train']
@@ -347,7 +349,11 @@ class UCANSequenceModel(SequenceDistributedValidationMixin, SRModel):
         self.token_quality = data['token_quality'].to(self.device) if 'token_quality' in data else None
 
     def optimize_parameters(self, current_iter):
-        self.optimizer_g.zero_grad()
+        accum = getattr(self, 'grad_accum_steps', 1)
+        is_accum_start = ((current_iter - 1) % accum) == 0
+        is_accum_end = (current_iter % accum) == 0
+        if is_accum_start:
+            self.optimizer_g.zero_grad()
         amp_dtype = getattr(self, 'amp_dtype', None)
         use_amp = (amp_dtype is not None) and (self.lq.device.type == 'cuda')
         amp_ctx = torch.amp.autocast('cuda', dtype=amp_dtype) if use_amp else nullcontext()
@@ -415,28 +421,31 @@ class UCANSequenceModel(SequenceDistributedValidationMixin, SRModel):
         if not torch.isfinite(l_total):
             raise FloatingPointError(f'Non-finite loss detected at iter {current_iter}: {loss_dict}')
 
-        l_total.backward()
+        (l_total / float(accum)).backward()
 
-        # 冻结期内清零骨干梯度而非修改 requires_grad，确保 DDP static_graph 安全
-        if current_iter <= self.freeze_backbone_iters:
-            for p in self._backbone_params:
-                p.grad = None
+        if is_accum_end:
+            # 冻结期内清零骨干梯度而非修改 requires_grad，确保 DDP static_graph 安全
+            if current_iter <= self.freeze_backbone_iters:
+                for p in self._backbone_params:
+                    p.grad = None
 
-        if self.grad_clip_norm > 0.0:
-            active_params = [p for p in self.net_g.parameters() if p.grad is not None]
-            if active_params:
-                torch.nn.utils.clip_grad_norm_(active_params, self.grad_clip_norm)
+            if self.grad_clip_norm > 0.0:
+                active_params = [p for p in self.net_g.parameters() if p.grad is not None]
+                if active_params:
+                    torch.nn.utils.clip_grad_norm_(active_params, self.grad_clip_norm)
 
-        self.optimizer_g.step()
+            self.optimizer_g.step()
+
+            if self.ema_decay > 0:
+                opt_step = float(current_iter // accum)
+                eff_decay = (
+                    min(self.ema_decay, (1.0 + opt_step) / (10.0 + opt_step))
+                    if self.ema_warmup
+                    else self.ema_decay
+                )
+                self.model_ema(decay=eff_decay)
+
         self.log_dict = self.reduce_loss_dict(loss_dict)
-
-        if self.ema_decay > 0:
-            eff_decay = (
-                min(self.ema_decay, (1.0 + float(current_iter)) / (10.0 + float(current_iter)))
-                if self.ema_warmup
-                else self.ema_decay
-            )
-            self.model_ema(decay=eff_decay)
 
     def test(self):
         net = self.net_g_ema if hasattr(self, 'net_g_ema') else self.net_g
