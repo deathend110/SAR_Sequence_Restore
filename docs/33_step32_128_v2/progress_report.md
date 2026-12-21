@@ -78,8 +78,8 @@
 
 | 档位 | 实验名 | 解冻模式 | `val_id` Mean / L_core / F16 | `val_id` SSIM (L_core/F16) | `val_id` `gH-gL` PSNR/SSIM | MAD | `iso_F16` | 状态 |
 |---|---|---|---|---|---|---:|---:|---|
-| Exp-1 | `sar33v2_abl_qh2p5_e1_deconly_s42` | `encoder_only` | - | - | - | - | - | Running |
-| Exp-2 | `sar33v2_abl_qh2p5_e2_fullunfrz_s42` | `none` | - | - | - | - | - | Pending |
+| Exp-1 | `sar33v2_abl_qh2p5_e1_deconly_s42` | `encoder_only` | **33.3360 / 33.1051 / 33.0576** (`@4000`, `2000 opt`) | 0.9313 / 0.9304 | +0.5250 / +0.0129 | **1.056** | **`+0.7176`** | **DONE** |
+| Exp-2 | `sar33v2_abl_qh2p5_e2_fullunfrz_s42` | `none` | - | - | - | - | - | Running (GPU 3) |
 | Exp-3 | `sar33v2_abl_qh2p5_e3_full_loss_s42` | TBD (Gate 2) | - | - | - | - | - | Pending |
 
 ---

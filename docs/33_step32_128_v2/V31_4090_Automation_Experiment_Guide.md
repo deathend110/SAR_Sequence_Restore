@@ -889,7 +889,7 @@ fi
 - [x] **1.5** 记录 Phase 1 四底座在 `val_id` 与 `val_ood` 上的汇总表至 `progress_report.md`（**Gate 1 验收通过**）。
 
 ### Phase 2：`qh2p5_ql1p5` 三档渐进解冻与策略消融
-- [ ] **2.1** 训练 **Exp-1**（`sar33v2_abl_qh2p5_e1_deconly_s42`：`encoder_only` 解码端解冻，`2000 iter`, `bs=8×2`, `L_base`），完整保留每 400 iter `.pth` 并在 `val_id / val_ood` 上评测全轨迹与 `iso_F16`。
+- [x] **2.1** 训练 **Exp-1**（`sar33v2_abl_qh2p5_e1_deconly_s42`：`encoder_only` 解码端解冻，`2000 iter`, `bs=8×2`, `L_base`），完整保留每 400 iter `.pth` 并在 `val_id / val_ood` 上评测全轨迹与 `iso_F16`。
 - [ ] **2.2** 训练 **Exp-2**（`sar33v2_abl_qh2p5_e2_fullunfrz_s42`：`none` 全骨干解冻，`2200 iter`, `bs=7×2`, `L_base`），在 `val_id / val_ood` 上评测并与 Exp-1 对比（按 Gate 2 规则择优或触发 1 次 `bb_lr` 纠偏）。
 - [ ] **2.3** 训练 **Exp-3**（`sar33v2_abl_qh2p5_e3_full_loss_s42`：胜出解冻策略 + `SSIMLoss 0.08` + 去直流 `Haar SWTLoss 0.018` + `1.6/1.25` 孔径加权 + `symmetric: false`），在 `val_id / val_ood` 上评测（若 PSNR 跌 > 0.05 dB 则自动执行 `Exp-3b` `cs_only: true` 修正）。
 - [ ] **2.4** 在独立测试集 `city1_histeq` 上运行 Phase 2 阶段统一评测，产出 `docs/33_step32_128_v2/eval_phase2_ablation/` 消融对照表与图表，正式定型 **`V31_v2_Best`** 配方并 `git commit` 阶段报告。
