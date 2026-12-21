@@ -89,9 +89,11 @@
 | 实验名 | 数据集 | 最优 Iter (`val_id`) | `val_id` PSNR / SSIM | `val_ood` PSNR / SSIM | 耗时 | 状态 |
 |---|---|---:|---:|---:|---:|---|
 | `sar33v2_qh3_ql2_01_a_init_s42` | `qh3_ql2` | `70000` (SSIM `70000`) | **33.4933 / 0.9446** | 25.8223 / 0.8493 (peak `25.8224 @ 56k`) | 12h52m (GPU 0,2 共享) | **DONE** |
-| `sar33v2_q2p5_01_a_init_s42` | `q2p5` | - | - | - | - | Running (GPU 0,1 共享) |
+| `sar33v2_q2p5_01_a_init_s42` | `q2p5` | `91000` (SSIM `91000`) | **34.3920 / 0.9538** | 25.3683 / 0.8444 (peak `25.4344 @ 14k`) | 10h29m (GPU 0,1 共享) | **DONE** |
+| `sar33v2_qh3_ql2_02_v5_single_s42` | `qh3_ql2` | - | - | - | - | Running (GPU 0,1 共享) |
+| `sar33v2_q2p5_02_v5_single_s42` | `q2p5` | - | - | - | - | Pending |
 
-> **注**：`Exp-1` (`sar33v2_abl_qh2p5_e1_deconly_s42`) 在 `GPU 3` 推进至 `iter 3700/4000`（`it=3200 val_id` 已达 **`Mean=33.3347 / 0.9372, H_anc=33.6253, L_core=33.1025, F16=33.0575, MAD=1.058`**，反超同源 `qh2p5 01_A_init` `+0.4433 dB` 并反超 `q2 01_A_init` `+0.0711 dB`）。
+> **注**：`Exp-2` (`sar33v2_abl_qh2p5_e2_fullunfrz_s42`) 在 `GPU 3` 推进至 `iter 1700/4400`（`it=1600 val_id` 已达 **`Mean=33.2705 / 0.9369, H_anc=33.5952, L_core=33.0409, F16=32.9981`**，在相同 `800` 优化步节点较 `Exp-1` 领先 `+0.053 dB`）。
 
 ---
 
