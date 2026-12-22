@@ -896,7 +896,7 @@ fi
 
 ### Phase 3：三组完整（6 套）混合-均匀对照矩阵推广
 - [ ] **3.1（Group A 闭环）**：按 `V31_v2_Best` 配方（固定 Q 模式：`symmetric: true, l_region_weight: 1.0, f4_frame_weight: 1.0`）训练 `sar33v2_q2_04_v31_v2_s42`，补齐 Group A 完整双域对照并更新 `progress_report.md`。
-- [ ] **3.2（Group B `avg Q=2.5` 底座）**：依次训练 `sar33v2_qh3_ql2_01_a_init_s42`、`sar33v2_q2p5_01_a_init_s42`、`sar33v2_qh3_ql2_02_v5_single_s42`、`sar33v2_q2p5_02_v5_single_s42`。
+- [x] **3.2（Group B `avg Q=2.5` 底座）**：依次训练 `sar33v2_qh3_ql2_01_a_init_s42`、`sar33v2_q2p5_01_a_init_s42`、`sar33v2_qh3_ql2_02_v5_single_s42`、`sar33v2_q2p5_02_v5_single_s42`。
 - [ ] **3.3（Group B `V31_v2_Best`）**：热启自各自同源底座，依次训练 `sar33v2_qh3_ql2_04_v31_v2_s42`（`symmetric: false`）与 `sar33v2_q2p5_04_v31_v2_s42`（`symmetric: true`），完成 Group B 阶段评测入账。
 - [ ] **3.4（Group C `avg Q=3.0` 底座）**：依次训练 `sar33v2_qh4_ql2_01_a_init_s42`、`sar33v2_q3_01_a_init_s42`、`sar33v2_qh4_ql2_02_v5_single_s42`、`sar33v2_q3_02_v5_single_s42`。
 - [ ] **3.5（Group C `V31_v2_Best`）**：热启自各自同源底座，依次训练 `sar33v2_qh4_ql2_04_v31_v2_s42`（`symmetric: false`）与 `sar33v2_q3_04_v31_v2_s42`（`symmetric: true`），完成 Group C 阶段评测入账。
