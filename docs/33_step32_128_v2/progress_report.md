@@ -79,8 +79,10 @@
 | 档位 | 实验名 | 解冻模式 | `val_id` Mean / L_core / F16 | `val_id` SSIM (L_core/F16) | `val_id` `gH-gL` PSNR/SSIM | MAD | `iso_F16` | 状态 |
 |---|---|---|---|---|---|---:|---:|---|
 | Exp-1 | `sar33v2_abl_qh2p5_e1_deconly_s42` | `encoder_only` | **33.3360 / 33.1051 / 33.0576** (`@4000`, `2000 opt`) | 0.9313 / 0.9304 | +0.5250 / +0.0129 | **1.056** | **`+0.7176`** | **DONE** |
-| Exp-2 | `sar33v2_abl_qh2p5_e2_fullunfrz_s42` | `none` | - | - | - | - | - | Running (GPU 3) |
-| Exp-3 | `sar33v2_abl_qh2p5_e3_full_loss_s42` | TBD (Gate 2) | - | - | - | - | - | Pending |
+| Exp-2 | `sar33v2_abl_qh2p5_e2_fullunfrz_s42` | `none` | **33.4622 / 33.2464 / 33.2018** (`@4400`, `2200 opt`) | 0.9317 / 0.9308 | +0.5408 / +0.0129 | **0.969** | **`+0.8795`** | **DONE (Gate 2 Rule 1 胜出)** |
+| Exp-3 | `sar33v2_abl_qh2p5_e3_full_loss_s42` | `none` | - | - | - | - | - | Pending (等 GPU 1,2 空闲即启动) |
+
+> **Gate 2 Rule 1 决策结论**：`Exp-2 (none)` 在 `val_id` 上 `L_core` 领先 `Exp-1` **`+0.1413 dB`**（门槛 `+0.05 dB`），`Mean-33` 领先 **`+0.1262 dB`**（门槛 `+0.08 dB`），`MAD` 降至 **`0.969`**，且纯跨帧因果贡献 `iso_F16` 不仅未退化反而跃升至 **`+0.8795 dB`**（`+0.1619 dB` vs `Exp-1`，验证了“释放编码端净化 `H-Bank` 参考源”机理）。**`Exp-3` 确定采用 `backbone_freeze_mode: none` + `SSIMLoss(0.08) + SWTLoss(0.018) + l_w=1.6/f16_w=1.25`。**
 
 ---
 
