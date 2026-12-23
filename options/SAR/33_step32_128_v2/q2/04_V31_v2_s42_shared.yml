@@ -1,4 +1,4 @@
-# Shared 2x4090 [q2|fixed_q] encoder_only + L_base (probe VRAM before launch!), bs=4x2, accum=2 => eff_bs=16, 2000 opt steps
+# Shared 2x4090 [q2|fixed_q] encoder_only + L_base, chunk=6, bs=4x2, accum=2 => eff_bs=16, 2000 opt steps (10.07G/11.34G)
 name: sar33v2_q2_04_v31_v2_s42
 model_type: UCANSequenceModel
 scale: 1
@@ -153,7 +153,7 @@ network_g:
       decoupled_proto_gate: true
       peak_preserving_fine: true
   checkpoint_rg_pair: false
-  train_frame_chunk_size: 11
+  train_frame_chunk_size: 6
   eval_frame_batch_size: 33
 path:
   pretrain_backbone_g: experiments/sar33v2_q2_01_a_init_s42/models/net_g_best_psnr.pth
