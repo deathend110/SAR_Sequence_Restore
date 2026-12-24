@@ -140,6 +140,24 @@ def eval_lq_baseline(lq_arr: np.ndarray, gt_arr: np.ndarray, seq_indices: list[i
     }
 
 
+def _infer_chunked(
+    net: torch.nn.Module,
+    model_kind: str,
+    lq_t: torch.Tensor,
+    fids: torch.Tensor,
+    tq: torch.Tensor,
+    eval_chunk: int = 0,
+    masked_source_frames: list[int] | None = None,
+) -> np.ndarray:
+    """支持对单帧 UCAN 分块推理以控制共享显卡峰值显存，数值与整批等价。"""
+    if model_kind == 'ucan_single' and eval_chunk > 0 and lq_t.shape[1] > eval_chunk:
+        outs = []
+        for s0 in range(0, lq_t.shape[1], eval_chunk):
+            outs.append(net(lq_t[0, s0:s0 + eval_chunk])[:, 0].detach().float().cpu().numpy())
+        return np.concatenate(outs, axis=0)
+    return infer_model_sequence(net, model_kind, lq_t, fids, tq, masked_source_frames=masked_source_frames)
+
+
 def eval_one_model(
     *,
     cfg_path: Path,
@@ -153,10 +171,14 @@ def eval_one_model(
     workers: int = 8,
     run_isolate_f16: bool = True,
     max_seqs: int = 0,
+    eval_chunk: int = 0,
 ) -> dict:
     opt = yaml.safe_load(cfg_path.read_text(encoding='utf-8'))
     geom = resolve_geometry_from_opt(opt)
-    net = build_network(opt['network_g']).to(device).eval()
+    net_opt = dict(opt['network_g'])
+    if eval_chunk > 0 and is_sequence:
+        net_opt['eval_frame_batch_size'] = int(eval_chunk)
+    net = build_network(net_opt).to(device).eval()
     used_key = load_eval_checkpoint(net, ckpt_path, opt)
     n_params = sum(p.numel() for p in net.parameters())
 
@@ -185,14 +207,17 @@ def eval_one_model(
                 lq_u8 = lq_arr[idx]
                 gt_u8 = gt_arr[idx]
                 lq_t = torch.from_numpy(np.array(lq_u8, copy=True)).unsqueeze(0).unsqueeze(2).float().div_(255.0).to(device)
-                pred_f = infer_model_sequence(net, model_kind, lq_t, fids, tq)
+                pred_f = _infer_chunked(net, model_kind, lq_t, fids, tq, eval_chunk=eval_chunk)
                 pred_u8 = float_seq_to_uint8(pred_f)
                 fus_u8 = float_seq_to_uint8(overlap_fuse_float(pred_f, geom))
                 futs_raw.append(pool.submit(eval_sequence_cpu, pred_u8, gt_u8, geom))
                 futs_fus.append(pool.submit(eval_sequence_cpu, fus_u8, gt_u8, geom))
 
                 if is_sequence and run_isolate_f16:
-                    pred_iso = infer_model_sequence(net, model_kind, lq_t, fids, tq, masked_source_frames=masked_except_f16)
+                    pred_iso = _infer_chunked(
+                        net, model_kind, lq_t, fids, tq,
+                        eval_chunk=eval_chunk, masked_source_frames=masked_except_f16,
+                    )
                     iso_u8 = tensor2img([torch.from_numpy(np.ascontiguousarray(pred_iso[geom.center_frame], dtype=np.float32)).unsqueeze(0).unsqueeze(0)])
                     gt_c = gt_u8[geom.center_frame]
                     full_c = pred_u8[geom.center_frame]
@@ -251,6 +276,7 @@ def main() -> None:
     parser.add_argument('--all-ckpts', action='store_true', help='消融模式：评测每档全部 numbered .pth')
     parser.add_argument('--exp-list', default='', help='逗号分隔的 label=cfg_path:ckpt_path')
     parser.add_argument('--no-isolate', action='store_true')
+    parser.add_argument('--eval-batch-chunk', type=int, default=0, help='共享显卡低显存推理分块（如 11），默认 0 表示整序列 33 帧')
     args = parser.parse_args()
 
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
@@ -332,6 +358,7 @@ def main() -> None:
                     device=device,
                     workers=args.workers,
                     run_isolate_f16=(not args.no_isolate),
+                    eval_chunk=args.eval_batch_chunk,
                 )
                 sp_res[label] = res
                 r = res['raw']
