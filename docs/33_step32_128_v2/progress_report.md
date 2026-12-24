@@ -127,4 +127,13 @@
 
 ---
 
-## Phase 4：统一评测与论文级图表（待更新）
+## Phase 4：统一评测与论文级图表（**已全部完成**）
+
+- 合并结果：[eval_summary_v2.json](eval_all3groups/eval_summary_v2.json)（6 套数据集 × 3 模型 × 3 划分 = 18 正式模型 + `00_LQ` 基线 + 配对统计 + 跨数据集 Gap Closure）。
+- 图集目录：`docs/33_step32_128_v2/eval_all3groups/`（共 9 张高分辨率 PNG：3 划分 × 逐帧曲线 / Gap Closure 趋势图 / 物理 12 条带剖面）。
+- 最终总报告：[final_report_all3groups.md](final_report_all3groups.md)。
+- **核心汇总（`test = city1_histeq`）**：
+  - `04_V31_v2 (encoder_only + L_base)` 在全部 6 套数据集上均全面超越同源 `01_A_init`（`+0.3728 ~ +1.1064 dB`，胜率 `68.7%–81.6%`）与 `02_V5_Single`（`Mean +0.0214 ~ +0.8586 dB`, `L_core +0.0482 ~ +0.9075 dB`）。
+  - `Group C (avg Q=3.0)` 跨数据集 Gap Closure 全面转正（`04_V31_v2`: `L_core PSNR +45.04%`, `F16 PSNR +42.05%`, `L_core SSIM +29.93%`, `F16 SSIM +30.32%`），且 `qh4_ql2 04_V31_v2` 反超 `q3 01_A_init` `+0.3635 dB Mean / +0.3212 dB L_core`。
+  - `Group A (avg Q=2.0)` `qh2p5_ql1p5 04_V31_v2` 反超 `q2 01_A_init` `+0.3410 dB Mean / +0.3255 dB L_core`，`SSIM GC` 为正（`+18.72% / +18.65%`）。
+  - `Group B (avg Q=2.5)` 因 `q2p5 01_A_init` 单种子异常偏高（`31.3855 dB` > `q3 01_A_init 30.7053 dB`），同架构 `PSNR GC` 为 `-170.92%`（而独立底座 `02_V5_Single` 为 `+30.77% / +38.54%`）。

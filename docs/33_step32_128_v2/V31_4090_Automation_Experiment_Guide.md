@@ -902,9 +902,9 @@ fi
 - [x] **3.5（Group C `V31_v2_Best`）**：热启自各自同源底座，依次训练 `sar33v2_qh4_ql2_04_v31_v2_s42`（`symmetric: false`）与 `sar33v2_q3_04_v31_v2_s42`（`symmetric: true`），完成 Group C 阶段评测入账。
 
 ### Phase 4：全三组统一评测、图表与论文支撑总报告
-- [ ] **4.1** 编写并运行 `scripts/eval_33_step32_128_v2.py`，一次性在 `test` (`city1_histeq`)、`val_id`、`val_ood` (`sar_figure`) 上完成全部 3 组 6 套 × 3 模型 + Phase 2 消融模型的全指标评估（含 Raw / `+Fusion` / 物理 12 条带 `gH-gL` / `MAD` / `iso_F16` / 396 序列配对 95% CI & 胜率 / 跨数据集 PSNR & SSIM Gap Closure）。
-- [ ] **4.2** 编写并运行 `scripts/plot_33_step32_128_v2.py`，生成全套高分辨率分析图集并输出 `docs/33_step32_128_v2/final_report_all3groups.md`。
-- [ ] **4.3** 核查 `git status`（不提交二进制权重与 `.npy` 缓存），提交最终代码、配置与文档总报告的中文 `git commit`，向用户汇总完整量化结论。
+- [x] **4.1** 编写并运行 `scripts/eval_33_step32_128_v2.py`，一次性在 `test` (`city1_histeq`)、`val_id`、`val_ood` (`sar_figure`) 上完成全部 3 组 6 套 × 3 模型 + Phase 2 消融模型的全指标评估（含 Raw / `+Fusion` / 物理 12 条带 `gH-gL` / `MAD` / `iso_F16` / 396 序列配对 95% CI & 胜率 / 跨数据集 PSNR & SSIM Gap Closure）。
+- [x] **4.2** 编写并运行 `scripts/plot_33_step32_128_v2.py`，生成全套高分辨率分析图集并输出 `docs/33_step32_128_v2/final_report_all3groups.md`。
+- [x] **4.3** 核查 `git status`（不提交二进制权重与 `.npy` 缓存），提交最终代码、配置与文档总报告的中文 `git commit`，向用户汇总完整量化结论。
 
 ---
 
