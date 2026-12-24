@@ -899,7 +899,7 @@ fi
 - [x] **3.2（Group B `avg Q=2.5` 底座）**：依次训练 `sar33v2_qh3_ql2_01_a_init_s42`、`sar33v2_q2p5_01_a_init_s42`、`sar33v2_qh3_ql2_02_v5_single_s42`、`sar33v2_q2p5_02_v5_single_s42`。
 - [x] **3.3（Group B `V31_v2_Best`）**：热启自各自同源底座，依次训练 `sar33v2_qh3_ql2_04_v31_v2_s42`（`symmetric: false`）与 `sar33v2_q2p5_04_v31_v2_s42`（`symmetric: true`），完成 Group B 阶段评测入账。
 - [x] **3.4（Group C `avg Q=3.0` 底座）**：依次训练 `sar33v2_qh4_ql2_01_a_init_s42`、`sar33v2_q3_01_a_init_s42`、`sar33v2_qh4_ql2_02_v5_single_s42`、`sar33v2_q3_02_v5_single_s42`。
-- [ ] **3.5（Group C `V31_v2_Best`）**：热启自各自同源底座，依次训练 `sar33v2_qh4_ql2_04_v31_v2_s42`（`symmetric: false`）与 `sar33v2_q3_04_v31_v2_s42`（`symmetric: true`），完成 Group C 阶段评测入账。
+- [x] **3.5（Group C `V31_v2_Best`）**：热启自各自同源底座，依次训练 `sar33v2_qh4_ql2_04_v31_v2_s42`（`symmetric: false`）与 `sar33v2_q3_04_v31_v2_s42`（`symmetric: true`），完成 Group C 阶段评测入账。
 
 ### Phase 4：全三组统一评测、图表与论文支撑总报告
 - [ ] **4.1** 编写并运行 `scripts/eval_33_step32_128_v2.py`，一次性在 `test` (`city1_histeq`)、`val_id`、`val_ood` (`sar_figure`) 上完成全部 3 组 6 套 × 3 模型 + Phase 2 消融模型的全指标评估（含 Raw / `+Fusion` / 物理 12 条带 `gH-gL` / `MAD` / `iso_F16` / 396 序列配对 95% CI & 胜率 / 跨数据集 PSNR & SSIM Gap Closure）。
