@@ -1,0 +1,191 @@
+{
+  "gpu_name": "NVIDIA GeForce RTX 4090",
+  "gpu_total_gb": 23.64,
+  "max_vram_gb": 22.0,
+  "tiers": {
+    "05_Restormer": {
+      "label": "05_Restormer",
+      "model_type": "APStatSingleModel",
+      "recommended_bs": 12,
+      "peak_allocated_gb": 21.024,
+      "peak_reserved_gb": 21.242,
+      "step_time_ms": 473.02,
+      "samples_per_sec": 25.369,
+      "tested": [
+        {
+          "batch_size": 8,
+          "peak_allocated_gb": 14.169,
+          "peak_reserved_gb": 14.344,
+          "step_time_ms": 277.06,
+          "samples_per_sec": 28.874,
+          "safe": true
+        },
+        {
+          "batch_size": 12,
+          "peak_allocated_gb": 21.024,
+          "peak_reserved_gb": 21.242,
+          "step_time_ms": 473.02,
+          "samples_per_sec": 25.369,
+          "safe": true
+        },
+        {
+          "batch_size": 16,
+          "oom": true,
+          "safe": false
+        },
+        {
+          "batch_size": 20,
+          "oom": true,
+          "safe": false
+        },
+        {
+          "batch_size": 24,
+          "oom": true,
+          "safe": false
+        },
+        {
+          "batch_size": 28,
+          "oom": true,
+          "safe": false
+        },
+        {
+          "batch_size": 32,
+          "oom": true,
+          "safe": false
+        },
+        {
+          "batch_size": 40,
+          "oom": true,
+          "safe": false
+        }
+      ]
+    },
+    "06_BasicVSRPP_no_ckpt": {
+      "label": "06_BasicVSRPP_no_ckpt",
+      "model_type": "SARVideoBaselineModel",
+      "recommended_bs": 4,
+      "peak_allocated_gb": 16.642,
+      "peak_reserved_gb": 17.074,
+      "step_time_ms": 1583.34,
+      "samples_per_sec": 2.526,
+      "tested": [
+        {
+          "batch_size": 1,
+          "peak_allocated_gb": 4.458,
+          "peak_reserved_gb": 4.633,
+          "step_time_ms": 1294.17,
+          "samples_per_sec": 0.773,
+          "safe": true
+        },
+        {
+          "batch_size": 2,
+          "peak_allocated_gb": 8.52,
+          "peak_reserved_gb": 8.852,
+          "step_time_ms": 1444.02,
+          "samples_per_sec": 1.385,
+          "safe": true
+        },
+        {
+          "batch_size": 3,
+          "peak_allocated_gb": 12.581,
+          "peak_reserved_gb": 12.918,
+          "step_time_ms": 1459.32,
+          "samples_per_sec": 2.056,
+          "safe": true
+        },
+        {
+          "batch_size": 4,
+          "peak_allocated_gb": 16.642,
+          "peak_reserved_gb": 17.074,
+          "step_time_ms": 1583.34,
+          "samples_per_sec": 2.526,
+          "safe": true
+        },
+        {
+          "batch_size": 6,
+          "oom": true,
+          "safe": false
+        }
+      ]
+    },
+    "06_BasicVSRPP_ckpt": {
+      "label": "06_BasicVSRPP_ckpt",
+      "model_type": "SARVideoBaselineModel",
+      "recommended_bs": 8,
+      "peak_allocated_gb": 10.641,
+      "peak_reserved_gb": 11.215,
+      "step_time_ms": 2674.43,
+      "samples_per_sec": 2.991,
+      "tested": [
+        {
+          "batch_size": 1,
+          "peak_allocated_gb": 1.636,
+          "peak_reserved_gb": 1.736,
+          "step_time_ms": 2652.06,
+          "samples_per_sec": 0.377,
+          "safe": true
+        },
+        {
+          "batch_size": 2,
+          "peak_allocated_gb": 2.918,
+          "peak_reserved_gb": 3.037,
+          "step_time_ms": 2496.85,
+          "samples_per_sec": 0.801,
+          "safe": true
+        },
+        {
+          "batch_size": 3,
+          "peak_allocated_gb": 4.2,
+          "peak_reserved_gb": 4.438,
+          "step_time_ms": 2640.7,
+          "samples_per_sec": 1.136,
+          "safe": true
+        },
+        {
+          "batch_size": 4,
+          "peak_allocated_gb": 5.482,
+          "peak_reserved_gb": 5.766,
+          "step_time_ms": 2495.18,
+          "samples_per_sec": 1.603,
+          "safe": true
+        },
+        {
+          "batch_size": 6,
+          "peak_allocated_gb": 8.058,
+          "peak_reserved_gb": 8.486,
+          "step_time_ms": 2669.88,
+          "samples_per_sec": 2.247,
+          "safe": true
+        },
+        {
+          "batch_size": 8,
+          "peak_allocated_gb": 10.641,
+          "peak_reserved_gb": 11.215,
+          "step_time_ms": 2674.43,
+          "samples_per_sec": 2.991,
+          "safe": true
+        }
+      ]
+    }
+  },
+  "stage0_estimates": {
+    "05_Restormer_30k_bs64": {
+      "total_samples": 1920000,
+      "epochs": 25.59,
+      "est_hours_1gpu": 21.02,
+      "est_hours_2gpu": 10.51
+    },
+    "06_BasicVSRPP_no_ckpt_15k_bs8": {
+      "total_samples": 120000,
+      "epochs": 52.77,
+      "est_hours_1gpu": 13.2,
+      "est_hours_2gpu": 6.6
+    },
+    "06_BasicVSRPP_ckpt_15k_bs8": {
+      "total_samples": 120000,
+      "epochs": 52.77,
+      "est_hours_1gpu": 11.14,
+      "est_hours_2gpu": 5.57
+    }
+  }
+}

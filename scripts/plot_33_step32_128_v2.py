@@ -16,28 +16,41 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import numpy as np
 
+MODEL_SPECS = [
+    ('00_LQ', '#7f8c8d'),
+    ('01_A_init', '#2980b9'),
+    ('02_V5_Single', '#e67e22'),
+    ('04_V31_v2', '#c0392b'),
+    ('05_Restormer', '#27ae60'),
+    ('06_BasicVSRPP', '#8e44ad'),
+]
+GC_MODEL_SPECS = [spec for spec in MODEL_SPECS if spec[0] != '00_LQ']
+
 
 def _plot_ablation(summary: dict, out_dir: Path, split: str) -> None:
-    res = summary['results']['qh2p5_ql1p5'][split]
-    frames = np.arange(33)
-    fig, axes = plt.subplots(1, 2, figsize=(13, 4.5), dpi=180)
-    for k, v in res.items():
-        if not isinstance(v, dict) or 'raw' not in v:
-            continue
-        r = v['raw']
-        axes[0].plot(frames, r['f0_f32_psnr_mean'], label=k, linewidth=1.8)
-        axes[1].plot(frames, r['f0_f32_ssim_mean'], label=k, linewidth=1.8)
-    for ax, yl in zip(axes, ('PSNR (dB)', 'SSIM')):
-        ax.axvspan(12, 20, color='#f2d7d5', alpha=0.35, label='L_core (F12..20)')
-        ax.set_xlabel('Frame Index')
-        ax.set_ylabel(yl)
-        ax.grid(True, linestyle='--', alpha=0.4)
-        ax.legend(fontsize=8)
-    axes[0].set_title(f'qh2p5_ql1p5 ({split}) Per-Frame PSNR')
-    axes[1].set_title(f'qh2p5_ql1p5 ({split}) Per-Frame SSIM')
-    fig.tight_layout()
-    fig.savefig(out_dir / f'ablation_per_frame_{split}.png')
-    plt.close(fig)
+    tags = [t for t in summary.get('tags', []) if t in summary['results'] and split in summary['results'][t]]
+    for tag in tags:
+        res = summary['results'][tag][split]
+        frames = np.arange(33)
+        fig, axes = plt.subplots(1, 2, figsize=(13, 4.5), dpi=180)
+        for k, v in res.items():
+            if not isinstance(v, dict) or 'raw' not in v:
+                continue
+            r = v['raw']
+            axes[0].plot(frames, r['f0_f32_psnr_mean'], label=k, linewidth=1.8)
+            axes[1].plot(frames, r['f0_f32_ssim_mean'], label=k, linewidth=1.8)
+        for ax, yl in zip(axes, ('PSNR (dB)', 'SSIM')):
+            ax.axvspan(12, 20, color='#f2d7d5', alpha=0.35, label='L_core (F12..20)')
+            ax.set_xlabel('Frame Index')
+            ax.set_ylabel(yl)
+            ax.grid(True, linestyle='--', alpha=0.4)
+            ax.legend(fontsize=8)
+        axes[0].set_title(f'{tag} ({split}) Per-Frame PSNR')
+        axes[1].set_title(f'{tag} ({split}) Per-Frame SSIM')
+        fig.tight_layout()
+        fname = f'ablation_per_frame_{split}.png' if tag == 'qh2p5_ql1p5' else f'ablation_{tag}_per_frame_{split}.png'
+        fig.savefig(out_dir / fname)
+        plt.close(fig)
 
 
 def _plot_matrix_curves(summary: dict, out_dir: Path, split: str) -> None:
@@ -55,7 +68,7 @@ def _plot_matrix_curves(summary: dict, out_dir: Path, split: str) -> None:
         rh = summary['results'][h_tag].get(split, {})
         rf = summary['results'][f_tag].get(split, {})
         for tag, rdict, ls in [(h_tag, rh, '-'), (f_tag, rf, '--')]:
-            for mk, col in [('00_LQ', '#7f8c8d'), ('01_A_init', '#2980b9'), ('02_V5_Single', '#e67e22'), ('04_V31_v2', '#c0392b')]:
+            for mk, col in MODEL_SPECS:
                 if mk not in rdict:
                     continue
                 r = rdict[mk]['raw']
@@ -81,7 +94,7 @@ def _plot_matrix_curves(summary: dict, out_dir: Path, split: str) -> None:
         xs = np.arange(len(gkeys))
         xlabels = {'GroupA_avg2p0': 'avg Q=2.0', 'GroupB_avg2p5': 'avg Q=2.5', 'GroupC_avg3p0': 'avg Q=3.0'}
         fig, axes = plt.subplots(1, 2, figsize=(11, 4.2), dpi=180)
-        for mk, col in [('01_A_init', '#2980b9'), ('02_V5_Single', '#e67e22'), ('04_V31_v2', '#c0392b')]:
+        for mk, col in GC_MODEL_SPECS:
             vals_p = [gc[g][split].get(mk, {}).get('l_core_psnr_gc_pct') for g in gkeys]
             vals_s = [gc[g][split].get(mk, {}).get('l_core_ssim_gc_pct') for g in gkeys]
             if all(v is not None for v in vals_p):
@@ -109,7 +122,7 @@ def _plot_physical_bands(summary: dict, out_dir: Path, split: str) -> None:
     fig, axes = plt.subplots(len(tags), 2, figsize=(12, 3.2 * len(tags)), dpi=180, squeeze=False)
     for row, tag in enumerate(tags):
         rd = summary['results'][tag][split]
-        for mk, col in [('00_LQ', '#7f8c8d'), ('01_A_init', '#2980b9'), ('02_V5_Single', '#e67e22'), ('04_V31_v2', '#c0392b')]:
+        for mk, col in MODEL_SPECS:
             if mk not in rd:
                 continue
             r = rd[mk]['raw']
@@ -143,7 +156,7 @@ def _write_matrix_markdown(summary: dict, out_md: Path, out_dir: Path) -> None:
         lines.append('|---|---|---:|---:|---:|---:|---:|---:|---:|')
         for tag in summary['tags']:
             rd = summary['results'].get(tag, {}).get(sp, {})
-            for mk in ('00_LQ', '01_A_init', '02_V5_Single', '04_V31_v2'):
+            for mk, _ in MODEL_SPECS:
                 if mk not in rd:
                     continue
                 r = rd[mk]['raw']

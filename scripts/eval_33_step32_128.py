@@ -184,12 +184,21 @@ def infer_model_sequence(
 ) -> np.ndarray:
     """对单条 [1, 33, 1, 128, 128] 序列执行推理，返回 [33, 128, 128] float32。"""
     if model_kind == 'ucan_single':
-        # UCAN 单帧底座：一次处理 33 帧 batch [33, 1, 128, 128]
+        # UCAN / Restormer 单帧底座：一次处理 33 帧 batch [33, 1, 128, 128]
         out = net(lq_seq[0])
         return out[:, 0].detach().float().cpu().numpy()
     if model_kind == 'apstat_single':
         # APStatFormer 单帧底座（use_scene_stat=False）：传入真实 frame_ids 生成孔径先验
         out = net(lq_seq, frame_ids=frame_ids)
+        return out[0, :, 0].detach().float().cpu().numpy()
+    if model_kind == 'video_baseline':
+        # 通用视频/序列恢复基线（如 BasicVSRPPForSAR）：isolate_F16 时仅重复中心帧构造孤立序列输入
+        if masked_source_frames is not None:
+            center = lq_seq.shape[1] // 2
+            lq_in = lq_seq[:, center:center + 1].expand_as(lq_seq).contiguous()
+        else:
+            lq_in = lq_seq
+        out = net(lq_in)
         return out[0, :, 0].detach().float().cpu().numpy()
     # 序列模型（UCANSequence / APStatFormer+SceneStat）
     out = net(

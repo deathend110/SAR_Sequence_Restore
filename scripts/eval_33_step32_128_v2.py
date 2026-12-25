@@ -14,12 +14,17 @@ import gc
 import json
 import math
 import re
+import sys
 import time
 from pathlib import Path
 
 import numpy as np
 import torch
 import yaml
+
+REPO_ROOT = str(Path(__file__).resolve().parents[1])
+if REPO_ROOT not in sys.path:
+    sys.path.insert(0, REPO_ROOT)
 
 from basicsr.archs import build_network
 from basicsr.data.sar_sequence_dataset import compute_grid_quality_tensor
@@ -176,7 +181,7 @@ def eval_one_model(
     opt = yaml.safe_load(cfg_path.read_text(encoding='utf-8'))
     geom = resolve_geometry_from_opt(opt)
     net_opt = dict(opt['network_g'])
-    if eval_chunk > 0 and is_sequence:
+    if eval_chunk > 0 and model_kind == 'ucan_seq':
         net_opt['eval_frame_batch_size'] = int(eval_chunk)
     net = build_network(net_opt).to(device).eval()
     used_key = load_eval_checkpoint(net, ckpt_path, opt)
@@ -302,6 +307,8 @@ def main() -> None:
                 ('01_A_init', Path(f'options/SAR/33_step32_128_v2/{tag}/01_A_init_s42.yml'), Path(f'experiments/sar33v2_{tag}_01_a_init_s42/models/net_g_best_psnr.pth'), 'ucan_single', False),
                 ('02_V5_Single', Path(f'options/SAR/33_step32_128_v2/{tag}/02_V5_Single_s42.yml'), Path(f'experiments/sar33v2_{tag}_02_v5_single_s42/models/net_g_best_psnr.pth'), 'apstat_single', False),
                 ('04_V31_v2', Path(f'options/SAR/33_step32_128_v2/{tag}/04_V31_v2_s42.yml'), Path(f'experiments/sar33v2_{tag}_04_v31_v2_s42/models/net_g_best_psnr.pth'), 'ucan_seq', True),
+                ('05_Restormer', Path(f'options/SAR/33_step32_128_v2/{tag}/05_Restormer_s42.yml'), Path(f'experiments/sar33v2_{tag}_05_restormer_s42/models/net_g_best_psnr.pth'), 'ucan_single', False),
+                ('06_BasicVSRPP', Path(f'options/SAR/33_step32_128_v2/{tag}/06_BasicVSRPP_s42.yml'), Path(f'experiments/sar33v2_{tag}_06_basicvsrpp_s42/models/net_g_best_psnr.pth'), 'video_baseline', True),
             ]
             for label, cfg_p, ckpt_p, kind, is_seq in specs:
                 if ckpt_p.exists():
@@ -315,8 +322,16 @@ def main() -> None:
                 cfg_p = Path(cfg_s)
                 opt = yaml.safe_load(cfg_p.read_text(encoding='utf-8'))
                 mt = opt['model_type']
-                kind = 'ucan_single' if mt == 'UCANModel' else ('apstat_single' if mt == 'APStatSingleModel' else 'ucan_seq')
-                is_seq = kind == 'ucan_seq'
+                net_type = str((opt.get('network_g') or {}).get('type', ''))
+                if mt == 'UCANModel' or (mt == 'APStatSingleModel' and net_type == 'Restormer'):
+                    kind = 'ucan_single'
+                elif mt == 'APStatSingleModel':
+                    kind = 'apstat_single'
+                elif mt == 'SARVideoBaselineModel':
+                    kind = 'video_baseline'
+                else:
+                    kind = 'ucan_seq'
+                is_seq = kind in ('ucan_seq', 'video_baseline')
                 ckpt_p = Path(ckpt_s)
                 if args.all_ckpts and ckpt_p.is_dir():
                     numbered = sorted(
@@ -372,11 +387,11 @@ def main() -> None:
                     flush=True,
                 )
 
-            # 配对统计（若存在 04_V31_v2 与 01_A_init / 02_V5_Single）
+            # 配对统计（若存在 04_V31_v2 与各对照基准）
             paired = {}
             if '04_V31_v2' in sp_res:
                 v31 = sp_res['04_V31_v2']
-                for ref_k in ('01_A_init', '02_V5_Single'):
+                for ref_k in ('01_A_init', '02_V5_Single', '05_Restormer', '06_BasicVSRPP'):
                     if ref_k in sp_res:
                         paired[f'V31_vs_{ref_k}_mean_raw'] = paired_delta_stats(v31['_seq_raw_mean_p'], sp_res[ref_k]['_seq_raw_mean_p'])
                         paired[f'V31_vs_{ref_k}_lcore_raw'] = paired_delta_stats(v31['_seq_raw_lcore_p'], sp_res[ref_k]['_seq_raw_lcore_p'])
@@ -402,7 +417,7 @@ def main() -> None:
                 if '00_LQ' not in rh or '00_LQ' not in rf:
                     continue
                 g_sp = {}
-                for mk in ('01_A_init', '02_V5_Single', '04_V31_v2'):
+                for mk in ('01_A_init', '02_V5_Single', '04_V31_v2', '05_Restormer', '06_BasicVSRPP'):
                     if mk in rh and mk in rf:
                         g_sp[mk] = {
                             'l_core_psnr_gc_pct': compute_gap_closure(

@@ -205,6 +205,9 @@ class APStatSingleModel(SRModel):
             l_total = l_total + l_ext
             loss_dict[log_key] = l_ext
 
+        if not torch.isfinite(l_total):
+            raise FloatingPointError(f'Non-finite loss detected at iter {current_iter}: {loss_dict}')
+
         (l_total / float(self.grad_accum_steps)).backward()
 
         if is_accum_end:
