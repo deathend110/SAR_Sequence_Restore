@@ -314,17 +314,19 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--vram-json', default='docs/33_step32_128_v2/vram_probe_baselines_4090.json')
     parser.add_argument('--restormer-global-bs', type=int, default=64)
-    parser.add_argument('--restormer-opt-steps', type=int, default=30000)
+    parser.add_argument('--restormer-opt-steps', type=int, default=12000)
     parser.add_argument('--basicvsrpp-global-bs', type=int, default=8)
-    parser.add_argument('--basicvsrpp-opt-steps', type=int, default=15000)
+    parser.add_argument('--basicvsrpp-opt-steps', type=int, default=10000)
     args = parser.parse_args()
 
     vram_path = Path(args.vram_json)
     registry = json.loads(REGISTRY_PATH.read_text(encoding='utf-8'))
 
     r_bs = _select_restormer_bs(vram_path, args.restormer_global_bs)
-    r_val_steps = _evenly_spaced_steps(args.restormer_opt_steps, 6)
-    b_val_steps = _evenly_spaced_steps(args.basicvsrpp_opt_steps, 6)
+    r_npts = 5 if (args.restormer_opt_steps % 5 == 0 and args.restormer_opt_steps % 6 != 0) else 6
+    b_npts = 5 if (args.basicvsrpp_opt_steps % 5 == 0 and args.basicvsrpp_opt_steps % 6 != 0) else 6
+    r_val_steps = _evenly_spaced_steps(args.restormer_opt_steps, r_npts)
+    b_val_steps = _evenly_spaced_steps(args.basicvsrpp_opt_steps, b_npts)
 
     for idx, (tag, meta) in enumerate(registry.items()):
         mode = meta['mode']
